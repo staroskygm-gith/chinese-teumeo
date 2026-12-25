@@ -1,11 +1,11 @@
-import { zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
+import { pressAt, waitAt, zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const KEY = 'teumeo.v1';
 const S = Object.assign({ items: {}, days: {}, set: {} }, JSON.parse(localStorage.getItem(KEY) || '{}'));
-S.set = Object.assign({ minutes: 10, fresh: 5, pause: 1, letters: false, mode: 'auto' }, S.set);
+S.set = Object.assign({ minutes: 10, fresh: 5, pause: 1, letters: false, mode: 'auto', gate: 1 }, S.set);
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 const url = n => `audio/${n}.mp3`;
 let preview = false, data, tab = 'listen', open = null, openLesson = 0, extra = 0;
@@ -48,14 +48,14 @@ async function start(lesson = null) {
   loading = true; preview = false; error = ''; finished = false; one.pause(); player.pause(); tab = 'listen'; render();
   try {
     const next = buildPlan(data, S, { day: localDay(), minutes: lesson === null ? S.set.minutes : 15,
-      newLimit: lesson === null ? freshLeft() : Infinity, pauseScale: S.set.pause, lesson, mode: S.set.mode });
+      newLimit: lesson === null ? freshLeft() : Infinity, pauseScale: S.set.pause, lesson, mode: S.set.mode, gate: !!S.set.gate });
     const names = [...new Set(next.segs.flatMap(s => s.parts).filter(p => typeof p === 'string'))];
     const get = async n => { const r = await fetch(url(n)); if (!r.ok) throw Error(n); return new Uint8Array(await r.arrayBuffer()); };
     const clips = new Map(await Promise.all(names.map(async n => [n, await get(n)])));
     const blob = new Blob(assemble(next, clips, await get('silence')), { type: 'audio/mpeg' });
     if (blobUrl) URL.revokeObjectURL(blobUrl);
     blobUrl = URL.createObjectURL(blob);
-    plan = next; cur = 0; lastT = 0; player.src = blobUrl; loading = false;
+    plan = next; cur = 0; lastT = 0; reps = 0; weak = false; player.src = blobUrl; loading = false;
     render(); scrollTo(0, 0);
     await player.play();
   } catch (e) {
@@ -66,20 +66,36 @@ async function start(lesson = null) {
   }
 }
 const segAt = t => { let i = plan.segs.findIndex(s => t < s.end); return i < 0 ? plan.segs.length - 1 : i; };
-function done(i) { const s = plan.segs[i]; if (s.item) markDone(S, s.item.id, localDay()); }
+let reps = 0, weak = false;   // 지금 문장을 반복한 횟수, 끝내 누르지 않았는지
+function done(i) {
+  const s = plan.segs[i]; if (!s.item) return;
+  markDone(S, s.item.id, localDay());
+  if (weak) markWeak(S, s.item.id, localDay());
+  weak = false; reps = 0;
+}
+const seek = t => { player.currentTime = t + .005; lastT = t; };
+// 말할 틈에 누르면 진행하고 true, 아니면 false
+function press() {
+  if (!plan || player.paused) return false;
+  const to = pressAt(plan.segs[cur], player.currentTime, reps);
+  if (to === null) return false;
+  reps = 0; seek(to); return true;
+}
 
 function tick() {
   if (!plan || player.seeking) return;
   const t = player.currentTime, d = t - lastT;
   if (d > 0 && d < 5) today().sec += d;
   lastT = t;
+  const w = waitAt(plan.segs[cur], t, reps);
+  if (w) { if (w.repeat) reps++; else { reps = 0; weak = true; } seek(w.to); return; }
   const i = segAt(t);
   if (i > cur) { while (cur < i) done(cur++); save(); showSeg(); }
   const bar = $('.bar i'); if (bar) bar.style.width = `${t / plan.total * 100}%`;
 }
 function jump(i) {
   cur = Math.max(0, Math.min(i, plan.segs.length - 1));
-  lastT = plan.segs[cur].start; player.currentTime = lastT + .01; showSeg();
+  reps = 0; weak = false; lastT = plan.segs[cur].start; player.currentTime = lastT + .01; showSeg();
 }
 function next() { if (!plan) return; done(cur); save(); jump(cur + 1); }
 function again() {
@@ -96,7 +112,7 @@ for (const e of ['play', 'pause']) player.addEventListener(e, () => {
   save(); const b = $('#toggle'); if (b) b.textContent = player.paused ? '재생' : '일시정지';
 });
 if ('mediaSession' in navigator) for (const [a, f] of Object.entries({
-  play: () => player.play(), pause: () => player.pause(), nexttrack: next, previoustrack: again }))
+  play: () => press() || player.play(), pause: () => press() || player.pause(), nexttrack: () => press() || next(), previoustrack: again }))
   navigator.mediaSession.setActionHandler(a, f);
 
 /* ---------- 소리에 맞춘 움직임 (화면이 켜져 있을 때만) ---------- */
@@ -114,6 +130,7 @@ function turnText({ s, p, prev, len }) {
   const i = s.item, zh = [i.f, i.s, i.m, ...i.chunks.map(c => c.c)];
   if (typeof p === 'string') return p === i.q.m ? '👂 상대가 말해요' : zh.includes(p) ? '👂 들어 보세요' : '';
   if (prev === 'chime') return '🎤 중국어로 말해 보세요';
+  if (p.gate) return reps ? `🎤 다시 두 번 말하고 누르세요 (반복 ${reps})` : '🎤 두 번 말하고 누르세요';
   if (len < 1 || !zh.includes(prev)) return '';
   return s.kind === 'listen' && prev === i.m ? '💭 무슨 뜻일까요?' : '🎤 따라 해 보세요';
 }
@@ -125,6 +142,7 @@ function animate() {
     const a = partAt(), i = a.s.item, el = $('#turn'), text = turnText(a);
     if (i) drawTone($('#now .contour'), [i.f, i.s, i.m].includes(a.p) ? a.frac : null);
     if (el.textContent !== text) { el.textContent = text; el.classList.toggle('speak', text.startsWith('🎤')); }
+    const said = $('#said'); if (said) said.disabled = pressAt(a.s, player.currentTime, reps) === null;
   }
   if (!one.paused || !player.paused) raf = requestAnimationFrame(animate);
 }
@@ -147,9 +165,10 @@ const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button dat
 function listenView() {
   if (loading) return '<h1>소리를 준비하고 있어요</h1>';
   if (plan) return `<div class="stage"><div id="now"></div><p id="turn"></p><div class="bar"><i></i></div></div>
-    <div class="controls"><button id="again">다시<small>어려워요</small></button><button id="toggle" class="main">${player.paused ? '재생' : '일시정지'}</button><button id="next">다음<small>알아요</small></button></div>
+    ${S.set.gate ? '<button id="said" class="main" disabled>말했어요</button><p></p>' : ''}
+    <div class="controls"><button id="again">다시<small>어려워요</small></button><button id="toggle" class="${S.set.gate ? '' : 'main'}">${player.paused ? '재생' : '일시정지'}</button><button id="next">다음<small>알아요</small></button></div>
     ${error ? `<p class="msg bad">${error}</p>` : ''}
-    <h2>이어폰 버튼</h2><p class="mute">한 번 누르면 재생하거나 멈추고, 두 번 누르면 다음으로 넘어가요. 세 번 누르면 다시 듣고 내일 복습에 넣어요. 이어폰에 따라 다를 수 있어요.</p>
+    <h2>이어폰 버튼</h2><p class="mute">${S.set.gate ? '<b>말할 틈에 한 번</b> 누르면 진행하고, 누르지 않으면 방금 들은 중국어를 다시 들려줘요. 다른 때 한 번 누르면 멈춰요.' : '한 번 누르면 재생하거나 멈춰요.'} 두 번 누르면 다음으로 넘어가고, 세 번 누르면 다시 듣고 내일 복습에 넣어요. 이어폰에 따라 다를 수 있어요.</p>
     <button id="stop">그만 듣기</button>`;
   if (preview) return previewView();
   const day = localDay(), known = Object.values(S.items), due = known.filter(i => i.due <= day).length;
@@ -163,6 +182,8 @@ function listenView() {
     ${left ? '<p></p><button id="look">새 표현을 화면으로 먼저 보기</button>' : ''}
     <h2>듣는 시간</h2>${seg('minutes', [[5, '5분'], [10, '10분'], [20, '20분'], [30, '30분']])}
     <h2>하루 새 표현</h2>${seg('fresh', [[3, '3개'], [5, '5개'], [8, '8개']])}
+    <h2>넘어가는 방법</h2>${seg('gate', [[1, '말하고 누르기'], [0, '자동으로']])}
+    <p class="mute">${S.set.gate ? '중국어를 두 번 따라 말하고 이어폰이나 화면을 누르면 넘어가요. 누르지 않으면 5번까지 다시 들려주고, 그래도 누르지 않으면 내일 복습에 넣어요.' : '누르지 않아도 계속 이어져요. 손을 쓰기 어려울 때 좋아요.'}</p>
     <h2>말할 시간</h2>${seg('pause', [[.75, '짧게'], [1, '보통'], [1.5, '길게']])}
     <h2>한국어 도움</h2>${seg('mode', [['auto', '점점 줄이기'], ['ko', '항상'], ['zh', '중국어만']])}
     <p class="mute">${MODE[S.set.mode]}</p>
@@ -255,7 +276,7 @@ document.addEventListener('click', e => {
     if (!q.pick) { q.pick = +d.pick; score[1]++; if (q.pick === q.t) score[0]++; render(); }
     playClip(data.tones[q.k][+d.pick - 1]);
   }
-  else ({ start: () => start(), more: () => { extra += 3; start(); }, toggle, next, again,
+  else ({ start: () => start(), more: () => { extra += 3; start(); }, toggle, next, again, said: press,
     look: () => { preview = true; render(); scrollTo(0, 0); }, back: () => { preview = false; render(); },
     picStart: () => { newRound(); render(); playClip(pq.answer[pq.voice]); },
     picHear: () => playClip(pq.answer[pq.voice]), picSlow: () => playClip(pq.answer.s),

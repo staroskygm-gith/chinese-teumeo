@@ -16,6 +16,8 @@ export function helpFor(stage, mode) {
   if (mode === 'zh') return 0;
   return stage >= ZH_STAGE ? 0 : stage === 3 ? 1 : 2;
 }
+export const GUARD = 1.2, MAX_REPEAT = 5;
+
 export function kindFor(stage, mode, turnNo) {
   const help = helpFor(stage, mode), odd = turnNo % 2 === 1;
   if (help === 0) return turnNo % 4 === 3 ? 'echo' : 'dialog';
@@ -25,43 +27,51 @@ export function kindFor(stage, mode, turnNo) {
 }
 
 // ko: 새 표현에서 한국어를 얼마나 쓰는가. 'full' | 'once'(뜻 한 번만) | 'none'
-export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = 'full' }) {
+export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = 'full', gate = false }) {
   const turn = (clip, extra) => pause((dur[clip] * 1.2 + extra) * pauseScale);
   const q = it.q;
+  // 따라 말하기. gate면 두 번 말할 틈을 주고, 버튼을 눌러야 'ok' 소리와 함께 넘어간다.
+  // 틈 뒤의 여유 무음(GUARD)은 화면이 꺼져 이벤트가 늦게 와도 다음 소리가 새어 나오지 않게 한다.
+  const say = (clip, extra) => gate
+    ? [clip, { ...pause(((clip === it.s ? dur[it.f] * 1.4 : dur[clip] * 1.2) * 2 + 1.6) * pauseScale), gate: true }, pause(GUARD), 'ok', pause(.3)]
+    : [clip, turn(clip, extra)];
+  // 떠올려 말하기. 먼저 말했으면 눌러서 바로 정답을 들을 수 있다.
+  const ask = extra => ['chime', gate ? { ...turn(it.f, extra), skip: true } : turn(it.f, extra)];
   if (kind === 'learn') {
     const p = [cues.new, pause(.3)];
     if (ko !== 'none') p.push(it.k, pause(.6));
     p.push(it.f, pause(.9), it.s, turn(it.s, .8));
     if (it.chunks.length) {
       p.push(cues.chunk, pause(.3));
-      for (const c of it.chunks) p.push(c.c, pause(.4), ...(ko === 'full' ? [c.k, pause(.4)] : []), c.c, turn(c.c, .8));
+      for (const c of it.chunks) p.push(c.c, pause(.4), ...(ko === 'full' ? [c.k, pause(.4)] : []), ...say(c.c, .8));
     }
-    p.push(cues.whole, pause(.3), it.s, turn(it.s, .8), it.f, turn(it.f, .8));
-    p.push(cues.you, pause(.3), ko === 'full' ? it.k : q.m, pause(.15), 'chime', turn(it.f, 2), it.f, turn(it.f, .6));
+    p.push(cues.whole, pause(.3), ...say(it.s, .8), ...say(it.f, .8));
+    p.push(cues.you, pause(.3), ko === 'full' ? it.k : q.m, pause(.15), ...ask(2), ...say(it.f, .6));
     return p;
   }
   if (kind === 'dialog') {
     const p = [q.m, pause(.4)];
     if (help >= 1) p.push(q.k, pause(.5), q.m, pause(.3));
     if (help >= 2) p.push(it.k, pause(.15));
-    p.push('chime', turn(it.f, 2.2), it.f, turn(it.f, .8));
+    p.push(...ask(2.2), ...say(it.f, .8));
     if (help === 0) p.push(q.m, pause(.3), it.f, pause(.9));
     return p;
   }
-  if (kind === 'echo') return [it.m, turn(it.m, 1), it.f, turn(it.f, 1)];
+  if (kind === 'echo') return [it.m, turn(it.m, 1), ...say(it.f, 1)];
   if (kind === 'listen')
-    return [it.m, turn(it.m, 1.6), it.k, pause(.5), it.f, turn(it.f, .8)];
-  return [it.k, pause(.15), 'chime', turn(it.f, 2), it.f, turn(it.f, .7), it.m, turn(it.m, .4)];
+    return [it.m, turn(it.m, 1.6), it.k, pause(.5), ...say(it.f, .8)];
+  if (gate) return [it.k, pause(.15), ...ask(2), it.m, pause(.5), ...say(it.f, .7)];
+  return [it.k, pause(.15), ...ask(2), ...say(it.f, .7), it.m, turn(it.m, .4)];
 }
 
 export const partSec = (p, dur) => typeof p === 'string' ? dur[p] : p.sil * FRAME_SEC;
 
-export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pauseScale = 1, lesson = null, mode = 'auto' }) {
+export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pauseScale = 1, lesson = null, mode = 'auto', gate = false }) {
   // 안내 말도 충분히 익숙해지면 중국어로 바뀐다
   const zhGuide = mode === 'zh' || (mode === 'auto' && zhOnlyCount(progress) >= ZH_GUIDE_COUNT);
   const cues = zhGuide ? data.cuesZh : data.cues;
   const ko = mode === 'zh' ? 'none' : zhGuide ? 'once' : 'full';
-  const ctx = { dur: data.dur, cues, pauseScale, ko };
+  const ctx = { dur: data.dur, cues, pauseScale, ko, gate };
   const items = lesson === null ? data.items : data.items.filter(i => i.lesson === lesson);
   const st = id => progress.items[id];
   const known = items.filter(i => st(i.id));
@@ -72,8 +82,14 @@ export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pau
 
   const push = (kind, item, parts, help = 2) => {
     const start = t;
-    for (const p of parts) t += partSec(p, data.dur);
-    segs.push({ kind, item, parts, start, end: t, help });
+    const gates = [], skips = []; let from = t;
+    for (const p of parts) {
+      const len = partSec(p, data.dur);
+      if (p.gate) gates.push({ from, start: t, end: t + len, ok: t + len + framesFor(GUARD) * FRAME_SEC, after: t + len + framesFor(GUARD) * FRAME_SEC + data.dur.ok });
+      if (p.skip) skips.push({ start: t, end: t + len });
+      from = t; t += len;
+    }
+    segs.push({ kind, item, parts, start, end: t, help, gates, skips });
   };
   const add = (kind, it) => {
     const help = kind === 'learn' ? (ko === 'none' ? 0 : 2) : helpFor(st(it.id)?.stage || 0, mode);
@@ -157,4 +173,17 @@ export function pictureQuestion(data, progress, { recent = [], retry = null, rnd
     if (choices.every(c => c.id !== i.id && head(c) !== head(i))) choices.push(i);
   }
   return { answer, choices: shuffle(choices), voice: rnd() < .5 ? 'f' : 'm' };
+}
+
+// 진행 버튼과 자동 반복의 판단. 반환값: 이동할 위치(초) 또는 null
+export function pressAt(seg, t, reps) {
+  const g = seg.gates.find(g => t >= (reps ? g.from : g.start - .3) && t < g.ok);
+  if (g) return g.ok;
+  const s = seg.skips.find(s => t >= s.start && t < s.end);
+  return s ? s.end : null;
+}
+export function waitAt(seg, t, reps) {
+  const g = seg.gates.find(g => t >= g.end && t < g.ok);
+  if (!g) return null;
+  return reps < MAX_REPEAT ? { to: g.from, repeat: true } : { to: g.after, repeat: false };
 }
