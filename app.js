@@ -17,12 +17,25 @@ function contour(tones, labels = []) {
   const names = { 0: '가볍게', 1: '높고 평평하게', 2: '올리며', 3: '낮게', 4: '뚝 떨어뜨리며' };
   return `<svg class="contour" viewBox="0 0 ${w} ${labels.length ? 90 : 68}" role="img" aria-label="성조: ${tones.map(t => names[t]).join(', ')}">
     <line x1="0" x2="${w}" y1="34" y2="34"/>${tones.map((t, i) => `<g transform="translate(${off + i * 60} 0)">
-    ${t ? `<path d="${SHAPE[t]}"/>` : '<circle cx="30" cy="34" r="5"/>'}${labels[i] ? `<text x="30" y="84">${esc(labels[i])}</text>` : ''}</g>`).join('')}</svg>`;
+    ${t ? `<path class="base" d="${SHAPE[t]}"/><path class="lit" pathLength="1" d="${SHAPE[t]}"/>` : '<circle class="base" cx="30" cy="34" r="5"/><circle class="lit" cx="30" cy="34" r="5"/>'}${labels[i] ? `<text x="30" y="84">${esc(labels[i])}</text>` : ''}</g>`).join('')}</svg>`;
 }
+
+// 소리 진행(0~1)에 맞춰 곡선을 차례로 그린다. 글자 길이는 고르게 나눈 근사값. null이면 전체 표시
+function drawTone(svg, frac) {
+  if (!svg) return;
+  const lit = svg.querySelectorAll('.lit');
+  svg.classList.toggle('live', frac !== null);
+  lit.forEach((e, i) => {
+    const f = frac === null ? 1 : Math.max(0, Math.min(1, frac * lit.length - i));
+    e.style.opacity = f ? 1 : 0; if (e.tagName === 'path') e.style.strokeDashoffset = 1 - f;
+  });
+}
+const scene = i => `<div class="scene" aria-hidden="true">${i.scene.map(([c, m], n) => `<span class="${m ? 'm-' + m : ''}" style="animation-delay:${n * .3}s">${esc(c)}</span>`).join('')}</div>`;
 
 /* ---------- 짧은 소리 하나 재생 ---------- */
 const one = new Audio();
-function playClip(n) { player.pause(); one.src = url(n); one.play().catch(() => {}); }
+let toneSvg = null;
+function playClip(n, svg = null) { drawTone(toneSvg, null); toneSvg = svg; player.pause(); one.src = url(n); one.play().catch(() => {}); }
 
 /* ---------- 이어폰 세션 ---------- */
 const player = new Audio();
@@ -86,13 +99,45 @@ if ('mediaSession' in navigator) for (const [a, f] of Object.entries({
   play: () => player.play(), pause: () => player.pause(), nexttrack: next, previoustrack: again }))
   navigator.mediaSession.setActionHandler(a, f);
 
+/* ---------- 소리에 맞춘 움직임 (화면이 켜져 있을 때만) ---------- */
+function partAt() {
+  const s = plan.segs[cur]; let t = s.start, prev = null;
+  for (const p of s.parts) {
+    const len = typeof p === 'string' ? data.dur[p] : p.sil * .024;
+    if (player.currentTime < t + len) return { s, p, prev, frac: (player.currentTime - t) / len, len };
+    t += len; prev = p;
+  }
+  return { s, p: null, prev, frac: 1, len: 0 };
+}
+function turnText({ s, p, prev, len }) {
+  if (!s.item || !p) return '';
+  const i = s.item, zh = [i.f, i.s, i.m, ...i.chunks.map(c => c.c)];
+  if (typeof p === 'string') return p === i.q.m ? '👂 상대가 말해요' : zh.includes(p) ? '👂 들어 보세요' : '';
+  if (prev === 'chime') return '🎤 중국어로 말해 보세요';
+  if (len < 1 || !zh.includes(prev)) return '';
+  return s.kind === 'listen' && prev === i.m ? '💭 무슨 뜻일까요?' : '🎤 따라 해 보세요';
+}
+let raf = 0;
+function animate() {
+  raf = 0;
+  if (!one.paused && toneSvg) drawTone(toneSvg, one.duration ? one.currentTime / one.duration : 0);
+  if (plan && !player.paused && $('#now')) {
+    const a = partAt(), i = a.s.item, el = $('#turn'), text = turnText(a);
+    if (i) drawTone($('#now .contour'), [i.f, i.s, i.m].includes(a.p) ? a.frac : null);
+    if (el.textContent !== text) { el.textContent = text; el.classList.toggle('speak', text.startsWith('🎤')); }
+  }
+  if (!one.paused || !player.paused) raf = requestAnimationFrame(animate);
+}
+for (const a of [one, player]) a.addEventListener('play', () => { raf ||= requestAnimationFrame(animate); });
+for (const e of ['ended', 'pause']) one.addEventListener(e, () => drawTone(toneSvg, null));
+
 const KIND = { learn: '새 표현', recall: '떠올려 말하기', listen: '듣고 뜻 맞히기', dialog: '대화하기', echo: '따라 말하기', cue: '준비' };
 function showSeg() {
   const s = plan?.segs[cur]; if (!s) return;
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({
     title: !s.item ? '중국어' : s.help ? s.item.ko : '중국어로만 듣고 말하기', artist: KIND[s.kind], album: '중국어', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
   const el = $('#now'); if (!el) return;
-  el.innerHTML = `<p class="mute">${KIND[s.kind]}</p><div class="ko">${s.item && !s.help ? '<button id="reveal">뜻 보기</button>' : s.item ? talk(s) : '이어폰을 끼고 편하게 들으세요'}</div>${s.item ? contour(s.item.tones, S.set.letters ? s.item.py : s.item.hint) : ''}`;
+  el.innerHTML = `<p class="mute">${KIND[s.kind]}</p>${s.item ? scene(s.item) : ''}<div class="ko">${s.item && !s.help ? '<button id="reveal">뜻 보기</button>' : s.item ? talk(s) : '이어폰을 끼고 편하게 들으세요'}</div>${s.item ? contour(s.item.tones, S.set.letters ? s.item.py : s.item.hint) : ''}`;
 }
 
 const talk = s => (s.kind === 'dialog' ? `<p class="mute">상대: ${esc(s.item.q.ko)}</p>` : '') + esc(s.item.ko);
@@ -101,7 +146,7 @@ const talk = s => (s.kind === 'dialog' ? `<p class="mute">상대: ${esc(s.item.q
 const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-set="${key}" data-v="${v}" aria-pressed="${S.set[key] === v}">${l}</button>`).join('')}</div>`;
 function listenView() {
   if (loading) return '<h1>소리를 준비하고 있어요</h1>';
-  if (plan) return `<div class="stage"><div id="now"></div><div class="bar"><i></i></div></div>
+  if (plan) return `<div class="stage"><div id="now"></div><p id="turn"></p><div class="bar"><i></i></div></div>
     <div class="controls"><button id="again">다시<small>어려워요</small></button><button id="toggle" class="main">${player.paused ? '재생' : '일시정지'}</button><button id="next">다음<small>알아요</small></button></div>
     ${error ? `<p class="msg bad">${error}</p>` : ''}
     <h2>이어폰 버튼</h2><p class="mute">한 번 누르면 재생하거나 멈추고, 두 번 누르면 다음으로 넘어가요. 세 번 누르면 다시 듣고 내일 복습에 넣어요. 이어폰에 따라 다를 수 있어요.</p>
@@ -133,10 +178,10 @@ function phrasesView() {
     <button data-toggle-letters aria-pressed="${S.set.letters}">${S.set.letters ? '한자와 병음 숨기기' : '한자와 병음 보기'}</button><p></p>
     ${data.lessons.map((name, l) => { const its = data.items.filter(i => i.lesson === l);
       return `<details data-l="${l}" ${l === openLesson ? 'open' : ''}><summary>${esc(name)}<span class="mute">${its.filter(i => S.items[i.id]).length}/${its.length}</span></summary>
-      ${its.map(i => i.id === open ? card(i) : `<button class="row" data-open="${i.id}">${esc(i.ko)}</button>`).join('')}
+      ${its.map(i => i.id === open ? card(i) : `<button class="row" data-open="${i.id}"><span>${esc(i.ko)}</span><span class="mini" aria-hidden="true">${i.scene.slice(0, 2).map(x => esc(x[0])).join('')}</span></button>`).join('')}
       <div class="btns"><button data-lesson="${l}">이 과만 이어폰으로 듣기</button></div></details>`; }).join('')}`;
 }
-const card = i => `<div class="card"><div class="ko">${esc(i.ko)}</div>${contour(i.tones, S.set.letters ? i.py : i.hint)}
+const card = i => `<div class="card">${scene(i)}<div class="ko">${esc(i.ko)}</div>${contour(i.tones, S.set.letters ? i.py : i.hint)}
   ${S.set.letters ? `<p class="zh" lang="zh-CN">${esc(i.zh)}</p>` : ''}
   <div class="btns"><button data-clip="${i.f}">보통</button><button data-clip="${i.s}">천천히</button><button data-clip="${i.m}">남자 목소리</button></div>
   ${i.chunks.length ? `<p class="mute">나눠서 듣기</p><div class="btns">${i.chunks.map(c => `<button data-clip="${c.c}">${esc(c.ko)}</button>`).join('')}</div>` : ''}
@@ -166,8 +211,8 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !data) return; const d = b.dataset;
   if (d.tab) { tab = d.tab; preview = false; render(); scrollTo(0, 0); }
   else if (d.set) { S.set[d.set] = isNaN(d.v) ? d.v : +d.v; save(); render(); }
-  else if (d.clip) playClip(d.clip);
-  else if (d.open) { open = d.open; const i = data.items.find(i => i.id === open); openLesson = i.lesson; render(); playClip(i.f); }
+  else if (d.clip) { const it = data.items.find(i => [i.f, i.s, i.m].includes(d.clip)); playClip(d.clip, it && b.closest('.card')?.querySelector('.contour')); }
+  else if (d.open) { open = d.open; const i = data.items.find(i => i.id === open); openLesson = i.lesson; render(); playClip(i.f, $('.card .contour')); }
   else if (d.lesson) start(+d.lesson);
   else if ('toggleLetters' in d) { S.set.letters = !S.set.letters; save(); render(); }
   else if (d.pick) {
