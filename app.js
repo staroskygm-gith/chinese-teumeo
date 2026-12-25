@@ -90,7 +90,7 @@ const KIND = { learn: '새 표현', recall: '떠올려 말하기', listen: '듣�
 function showSeg() {
   const s = plan?.segs[cur]; if (!s) return;
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({
-    title: s.item ? s.item.ko : '틈어', artist: KIND[s.kind], album: '틈어', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
+    title: s.item ? s.item.ko : '중국어', artist: KIND[s.kind], album: '중국어', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
   const el = $('#now'); if (!el) return;
   el.innerHTML = `<p class="mute">${KIND[s.kind]}</p><div class="ko">${s.item ? esc(s.item.ko) : '이어폰을 끼고 편하게 들으세요'}</div>${s.item ? contour(s.item.tones, S.set.letters ? s.item.py : s.item.hint) : ''}`;
 }
