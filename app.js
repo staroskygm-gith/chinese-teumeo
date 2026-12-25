@@ -1,4 +1,4 @@
-import { zhOnlyCount, buildPlan, assemble, markDone, markHard, localDay } from './session.js';
+import { zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view');
@@ -187,13 +187,47 @@ const card = i => `<div class="card">${scene(i)}<div class="ko">${esc(i.ko)}</di
   ${i.chunks.length ? `<p class="mute">나눠서 듣기</p><div class="btns">${i.chunks.map(c => `<button data-clip="${c.c}">${esc(c.ko)}</button>`).join('')}</div>` : ''}
   <p class="mute">이럴 때 말해요</p><div class="btns"><button data-clip="${i.q.m}">상대: ${esc(i.q.ko)}${S.set.letters ? `<br><span lang="zh-CN">${esc(i.q.zh)}</span>` : ''}</button></div></div>`;
 
+/* ---------- 그림 퀴즈 ---------- */
+const ROUND = 10;
+let quizKind = 'pic', pq = null;
+const newRound = () => { pq = { n: 0, right: 0, recent: [], retry: [], over: false }; nextPic(); };
+function nextPic() {
+  if (pq.n >= ROUND) { pq.over = true; return; }
+  pq.n++;
+  const k = pq.retry.findIndex(r => r.at <= pq.n), again = k < 0 ? null : pq.retry.splice(k, 1)[0].id;
+  Object.assign(pq, pictureQuestion(data, S, { recent: pq.recent.slice(-4), retry: again }), { pick: null });
+  pq.recent.push(pq.answer.id);
+}
+function answerPic(id) {
+  if (!pq.pick) {
+    pq.pick = id;
+    if (id === pq.answer.id) pq.right++;
+    else { pq.retry.push({ id: pq.answer.id, at: pq.n + 3 }); markWeak(S, pq.answer.id, localDay()); save(); }
+    render();
+    return playClip(pq.answer.f, $('#picTone .contour'));
+  }
+  playClip(data.items.find(i => i.id === id).f);
+}
+function picView() {
+  if (!pq) return `<p class="mute">중국어를 듣고 맞는 그림을 고르세요. 한 번에 ${ROUND}문제예요.</p>
+    ${Object.keys(S.items).length < QUIZ_MIN ? '<p class="mute">아직 배운 표현이 적어서 앞 과의 표현도 함께 나와요.</p>' : ''}<button class="main" id="picStart">시작하기</button>`;
+  if (pq.over) return `<div class="stage"><p class="mute">결과</p><div class="ko">${ROUND}문제 중 ${pq.right}개 맞혔어요</div><p>${pq.right === ROUND ? '귀로 듣고 바로 뜻을 떠올렸네요.' : '틀린 표현 중 배운 것은 내일 이어폰 복습에 나와요.'}</p></div><button class="main" id="picStart">한 번 더 하기</button>`;
+  const ok = pq.pick === pq.answer.id;
+  return `<p class="mute">${pq.n} / ${ROUND}</p><div class="btns two"><button class="main" id="picHear">🔊 다시 듣기</button><button id="picSlow">천천히</button></div>
+    <p class="msg ${ok ? 'good' : 'bad'}" role="status">${!pq.pick ? '' : ok ? '맞아요!' : '초록색 테두리가 정답이에요. 눌러서 비교해 보세요.'}</p>
+    <div class="quiz">${pq.choices.map((c, n) => `<button data-pic="${c.id}" aria-label="그림 ${n + 1}${pq.pick ? ': ' + esc(c.ko) : ''}" class="${!pq.pick ? '' : c.id === pq.answer.id ? 'right' : c.id === pq.pick ? 'wrong' : ''}">${scene(c)}</button>`).join('')}</div>
+    ${pq.pick ? `<div class="card" id="picTone">${contour(pq.answer.tones, S.set.letters ? pq.answer.py : pq.answer.hint)}<div id="picKo"><button id="picMean">뜻 보기</button></div></div>
+    <button class="main" id="picNext">${pq.n < ROUND ? '다음 문제' : '결과 보기'}</button>` : ''}`;
+}
+const quizView = () => `<h1>퀴즈</h1><div class="seg"><button data-quiz="pic" aria-pressed="${quizKind === 'pic'}">그림 고르기</button><button data-quiz="tone" aria-pressed="${quizKind === 'tone'}">성조 듣기</button></div>${quizKind === 'pic' ? picView() : tonesView()}`;
+
 /* ---------- 성조 퀴즈 ---------- */
 let q = null, score = [0, 0];
 const NAMES = ['', '높고 평평하게', '아래에서 위로', '낮게 깔고', '위에서 뚝'];
 function newQ() { const ks = Object.keys(data.tones), k = ks[Math.random() * ks.length | 0]; q = { k, t: 1 + (Math.random() * 4 | 0), pick: 0 }; }
 function tonesView() {
   if (!q) newQ();
-  return `<h1>성조 귀 트기</h1><p class="mute">같은 소리도 높낮이가 다르면 다른 말이 돼요. 듣고 맞는 곡선을 고르세요.</p>
+  return `<p class="mute">같은 소리도 높낮이가 다르면 다른 말이 돼요. 듣고 맞는 곡선을 고르세요.</p>
     <button class="main" id="hear">소리 듣기</button>
     <p class="msg ${q.pick === q.t ? 'good' : 'bad'}">${!q.pick ? '' : q.pick === q.t ? '맞아요!' : `정답은 ‘${NAMES[q.t]}’예요. 눌러서 비교해 보세요.`}</p>
     <div class="quiz">${[1, 2, 3, 4].map(t => `<button data-pick="${t}">${contour([t]).replace('viewBox="0 0 240 68"', 'viewBox="90 0 60 68"')}${NAMES[t]}</button>`).join('')}</div>
@@ -202,7 +236,7 @@ function tonesView() {
 
 function render() {
   if (!data) return;
-  view.innerHTML = { listen: listenView, phrases: phrasesView, tones: tonesView }[tab]();
+  view.innerHTML = { listen: listenView, phrases: phrasesView, quiz: quizView }[tab]();
   document.querySelectorAll('nav button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   if (tab === 'listen' && plan) { showSeg(); $('.bar i').style.width = `${player.currentTime / plan.total * 100}%`; }
   offlineText();
@@ -214,6 +248,8 @@ document.addEventListener('click', e => {
   else if (d.clip) { const it = data.items.find(i => [i.f, i.s, i.m].includes(d.clip)); playClip(d.clip, it && b.closest('.card')?.querySelector('.contour')); }
   else if (d.open) { open = d.open; const i = data.items.find(i => i.id === open); openLesson = i.lesson; render(); playClip(i.f, $('.card .contour')); }
   else if (d.lesson) start(+d.lesson);
+  else if (d.quiz) { quizKind = d.quiz; render(); }
+  else if (d.pic) answerPic(d.pic);
   else if ('toggleLetters' in d) { S.set.letters = !S.set.letters; save(); render(); }
   else if (d.pick) {
     if (!q.pick) { q.pick = +d.pick; score[1]++; if (q.pick === q.t) score[0]++; render(); }
@@ -221,6 +257,10 @@ document.addEventListener('click', e => {
   }
   else ({ start: () => start(), more: () => { extra += 3; start(); }, toggle, next, again,
     look: () => { preview = true; render(); scrollTo(0, 0); }, back: () => { preview = false; render(); },
+    picStart: () => { newRound(); render(); playClip(pq.answer[pq.voice]); },
+    picHear: () => playClip(pq.answer[pq.voice]), picSlow: () => playClip(pq.answer.s),
+    picNext: () => { nextPic(); render(); scrollTo(0, 0); if (!pq.over) playClip(pq.answer[pq.voice]); },
+    picMean: () => { $('#picKo').textContent = pq.answer.ko; },
     reveal: () => { b.parentElement.innerHTML = talk(plan.segs[cur]); },
     stop: () => { player.pause(); plan = null; render(); },
     hear: () => playClip(data.tones[q.k][q.t - 1]), nextq: () => { newQ(); render(); playClip(data.tones[q.k][q.t - 1]); } })[b.id]?.();

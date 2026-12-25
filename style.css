@@ -76,3 +76,6 @@ summary::-webkit-details-marker{display:none}
 @keyframes fly{0%{transform:translate(-16px,16px)}100%{transform:translate(20px,-20px);opacity:.2}}
 @keyframes rise{0%{transform:translateY(24px);opacity:.2}50%,100%{transform:none;opacity:1}}
 @media(prefers-reduced-motion:reduce){.scene span{animation:none!important}}
+
+.quiz .scene{height:84px;font-size:32px;gap:6px}.quiz button.right{border:3px solid var(--good)}.quiz button.wrong{border:3px dashed var(--bad)}
+.two button{flex:1}.two .main{flex:2;width:auto}#picTone{margin:14px 0}#picKo{text-align:center;font-weight:700}

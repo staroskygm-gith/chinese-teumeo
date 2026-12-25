@@ -134,3 +134,27 @@ export function assemble(plan, clips, silence) {
   }
   return out;
 }
+
+// 퀴즈에서 틀리면 단계는 그대로 두고 복습만 내일로 당긴다
+export function markWeak(progress, id, day) {
+  const p = progress.items[id]; if (p) p.due = Math.min(p.due, day + 1);
+}
+
+// 그림 퀴즈: 배운 표현에서 낸다. 6개가 안 되면 앞 과의 표현으로 채운다.
+export const QUIZ_MIN = 6;
+export function pictureQuestion(data, progress, { recent = [], retry = null, rnd = Math.random } = {}) {
+  const known = data.items.filter(i => progress.items[i.id]);
+  const pool = known.length >= QUIZ_MIN ? known
+    : [...known, ...data.items.filter(i => !progress.items[i.id]).slice(0, QUIZ_MIN - known.length)];
+  const pick = a => a[Math.floor(rnd() * a.length)];
+  const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const fresh = pool.filter(i => !recent.includes(i.id));
+  const answer = pool.find(i => i.id === retry) || pick(fresh.length ? fresh : pool);
+  const head = i => i.scene.slice(0, 2).map(x => x[0]).join();   // 앞 그림 두 개가 같으면 헷갈리므로 함께 내지 않음
+  const choices = [answer];
+  for (const i of [...shuffle(pool), ...shuffle(data.items)]) {
+    if (choices.length === 4) break;
+    if (choices.every(c => c.id !== i.id && head(c) !== head(i))) choices.push(i);
+  }
+  return { answer, choices: shuffle(choices), voice: rnd() < .5 ? 'f' : 'm' };
+}
