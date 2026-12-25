@@ -8,18 +8,47 @@ export const framesFor = sec => Math.max(1, Math.round(sec / FRAME_SEC));
 
 const pause = sec => ({ sil: framesFor(sec) });
 
-export function partsFor(kind, it, { dur, cues, pauseScale = 1 }) {
+// 한국어 도움은 표현마다 단계에 따라 줄어든다: 2 = 뜻까지, 1 = 상대 말의 뜻만, 0 = 중국어만
+export const ZH_STAGE = 4, ZH_GUIDE_COUNT = 30;
+export const zhOnlyCount = progress => Object.values(progress.items).filter(i => i.stage >= ZH_STAGE).length;
+export function helpFor(stage, mode) {
+  if (mode === 'ko') return 2;
+  if (mode === 'zh') return 0;
+  return stage >= ZH_STAGE ? 0 : stage === 3 ? 1 : 2;
+}
+export function kindFor(stage, mode, turnNo) {
+  const help = helpFor(stage, mode), odd = turnNo % 2 === 1;
+  if (help === 0) return turnNo % 4 === 3 ? 'echo' : 'dialog';
+  if (stage < 2) return 'recall';
+  if (help === 1) return odd ? 'listen' : 'dialog';
+  return odd ? 'dialog' : turnNo % 4 === 2 ? 'listen' : 'recall';
+}
+
+// ko: 새 표현에서 한국어를 얼마나 쓰는가. 'full' | 'once'(뜻 한 번만) | 'none'
+export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = 'full' }) {
   const turn = (clip, extra) => pause((dur[clip] * 1.2 + extra) * pauseScale);
+  const q = it.q;
   if (kind === 'learn') {
-    const p = [cues.new, pause(.3), it.k, pause(.6), it.f, pause(.9), it.s, turn(it.s, .8)];
+    const p = [cues.new, pause(.3)];
+    if (ko !== 'none') p.push(it.k, pause(.6));
+    p.push(it.f, pause(.9), it.s, turn(it.s, .8));
     if (it.chunks.length) {
       p.push(cues.chunk, pause(.3));
-      for (const c of it.chunks) p.push(c.c, pause(.4), c.k, pause(.4), c.c, turn(c.c, .8));
+      for (const c of it.chunks) p.push(c.c, pause(.4), ...(ko === 'full' ? [c.k, pause(.4)] : []), c.c, turn(c.c, .8));
     }
     p.push(cues.whole, pause(.3), it.s, turn(it.s, .8), it.f, turn(it.f, .8));
-    p.push(cues.you, pause(.3), it.k, pause(.15), 'chime', turn(it.f, 2), it.f, turn(it.f, .6));
+    p.push(cues.you, pause(.3), ko === 'full' ? it.k : q.m, pause(.15), 'chime', turn(it.f, 2), it.f, turn(it.f, .6));
     return p;
   }
+  if (kind === 'dialog') {
+    const p = [q.m, pause(.4)];
+    if (help >= 1) p.push(q.k, pause(.5), q.m, pause(.3));
+    if (help >= 2) p.push(it.k, pause(.15));
+    p.push('chime', turn(it.f, 2.2), it.f, turn(it.f, .8));
+    if (help === 0) p.push(q.m, pause(.3), it.f, pause(.9));
+    return p;
+  }
+  if (kind === 'echo') return [it.m, turn(it.m, 1), it.f, turn(it.f, 1)];
   if (kind === 'listen')
     return [it.m, turn(it.m, 1.6), it.k, pause(.5), it.f, turn(it.f, .8)];
   return [it.k, pause(.15), 'chime', turn(it.f, 2), it.f, turn(it.f, .7), it.m, turn(it.m, .4)];
@@ -27,8 +56,12 @@ export function partsFor(kind, it, { dur, cues, pauseScale = 1 }) {
 
 export const partSec = (p, dur) => typeof p === 'string' ? dur[p] : p.sil * FRAME_SEC;
 
-export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pauseScale = 1, lesson = null }) {
-  const ctx = { dur: data.dur, cues: data.cues, pauseScale };
+export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pauseScale = 1, lesson = null, mode = 'auto' }) {
+  // 안내 말도 충분히 익숙해지면 중국어로 바뀐다
+  const zhGuide = mode === 'zh' || (mode === 'auto' && zhOnlyCount(progress) >= ZH_GUIDE_COUNT);
+  const cues = zhGuide ? data.cuesZh : data.cues;
+  const ko = mode === 'zh' ? 'none' : zhGuide ? 'once' : 'full';
+  const ctx = { dur: data.dur, cues, pauseScale, ko };
   const items = lesson === null ? data.items : data.items.filter(i => i.lesson === lesson);
   const st = id => progress.items[id];
   const known = items.filter(i => st(i.id));
@@ -37,24 +70,25 @@ export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pau
   const target = minutes * 60, segs = [], uses = new Map(), lastPos = new Map();
   const pool = [...known]; let t = 0, pending = [], recalls = 0;
 
-  const push = (kind, item, parts) => {
+  const push = (kind, item, parts, help = 2) => {
     const start = t;
     for (const p of parts) t += partSec(p, data.dur);
-    segs.push({ kind, item, parts, start, end: t });
+    segs.push({ kind, item, parts, start, end: t, help });
   };
   const add = (kind, it) => {
-    push(kind, it, partsFor(kind, it, ctx));
+    const help = kind === 'learn' ? (ko === 'none' ? 0 : 2) : helpFor(st(it.id)?.stage || 0, mode);
+    push(kind, it, partsFor(kind, it, { ...ctx, help }), help);
     uses.set(it.id, (uses.get(it.id) || 0) + 1); lastPos.set(it.id, segs.length);
     if (kind !== 'learn') recalls++;
   };
-  const review = it => add((st(it.id)?.stage || 0) >= 2 && recalls % 3 === 2 ? 'listen' : 'recall', it);
+  const review = it => add(kindFor(st(it.id)?.stage || 0, mode, recalls), it);
 
   if (!known.length && !news.length) return { segs, total: 0 };
-  push('cue', null, [data.cues.start, pause(.8)]);
+  push('cue', null, [cues.start, pause(.8)]);
   while (t < target) {
     const n = segs.length, last = segs[n - 1];
     const ready = pending.filter(p => p.at <= n && last.item !== p.item).sort((a, b) => a.at - b.at)[0];
-    if (ready) { pending = pending.filter(p => p !== ready); add('recall', ready.item); continue; }
+    if (ready) { pending = pending.filter(p => p !== ready); review(ready.item); continue; }
     const warm = !due.length || recalls >= 2;            // 복습 두 개로 몸풀기 후 새 표현
     if (news.length && warm && last.kind !== 'learn' && t < target * .75) {
       const it = news.shift(); add('learn', it); pool.push(it);
@@ -67,10 +101,10 @@ export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pau
       .sort((a, b) => (lastPos.get(a.id) || 0) - (lastPos.get(b.id) || 0) || (st(a.id)?.last || 0) - (st(b.id)?.last || 0))[0];
     if (filler) { review(filler); continue; }
     if (news.length) { const it = news.shift(); add('learn', it); pool.push(it); continue; }
-    if (pending.length) { const p = pending.shift(); add('recall', p.item); continue; }
+    if (pending.length) { const p = pending.shift(); review(p.item); continue; }
     break;
   }
-  push('cue', null, [data.cues.end, pause(.5)]);
+  push('cue', null, [cues.end, pause(.5)]);
   return { segs, total: t };
 }
 

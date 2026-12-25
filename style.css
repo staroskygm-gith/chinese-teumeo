@@ -24,7 +24,8 @@ nav button[aria-current=page]{color:var(--ink);font-weight:700;box-shadow:inset 
 .bar{height:6px;border-radius:3px;background:#ffffff2b;overflow:hidden}.bar i{display:block;height:100%;background:var(--mari);width:0}
 .controls{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:10px}.controls button{min-height:72px;padding:6px}
 .controls small,.seg small{display:block;color:var(--mute);font-size:13px}.controls .main small{color:#4d3a05}
-.stats{display:flex;gap:22px;margin:16px 0 22px}.stats b{display:block;font-size:24px;line-height:1.2;font-variant-numeric:tabular-nums}
+.stage button{color:var(--ink)}
+.stats{display:flex;flex-wrap:wrap;gap:12px 20px;margin:16px 0 22px}.stats b{display:block;font-size:24px;line-height:1.2;font-variant-numeric:tabular-nums}
 details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px solid var(--line)}
 summary{padding:14px 2px;font-weight:700;cursor:pointer;display:flex;justify-content:space-between;list-style:none}
 summary::-webkit-details-marker{display:none}

@@ -10,7 +10,7 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.open(AUDIO).then(c => c.match(u.href)).then(r => r || fetch(e.request)));
     return;
   }
-  e.respondWith(fetch(e.request).then(r => {
+  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => {
     if (r.ok) { const copy = r.clone(); e.waitUntil(caches.open(SHELL).then(c => c.put(e.request, copy))); }
     return r;
   }).catch(() => caches.match(e.request, { ignoreSearch: true })));
