@@ -16,12 +16,34 @@ export function newItems(data, progress, length = 'auto', lesson = null) {
   const list = data.items.filter(i => !progress.items[i.id] && (lesson === null || i.lesson === lesson));
   if (length === 0 || lesson !== null) return list;
   const sorted = list.map((i, n) => [levelOf(i), n, i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
-  return length === 'auto' ? sorted : sorted.filter(i => levelOf(i) <= length);
+  return sorted.filter(i => levelOf(i) <= maxLevel(data, progress, length));
 }
 export function maxLevel(data, progress, length = 'auto') {
   if (length !== 'auto') return length || 99;
-  const next = newItems(data, progress)[0];
-  return next ? levelOf(next) : 99;
+  return LEVELS.find(n => n > (progress.passed || 0)) ?? 99;   // 테스트를 통과한 길이의 다음 단계
+}
+// 단계 테스트: 그 길이를 모두 배우고 80%가 READY_STAGE(배운 뒤 사흘쯤 복습)에 이르면 열린다
+export const READY_STAGE = 3, TEST_SIZE = 10, TEST_PASS = 8;
+export function levelStatus(data, progress, day) {
+  const max = maxLevel(data, progress), items = data.items.filter(i => levelOf(i) === max);
+  const learned = items.filter(i => progress.items[i.id]).length;
+  const ready = items.filter(i => progress.items[i.id]?.stage >= READY_STAGE).length, need = Math.ceil(items.length * .8);
+  const cleared = (progress.passed || 0) >= 99, open = !cleared && learned === items.length && ready >= need;
+  return { step: LEVELS.indexOf(max) + 1, max, total: items.length, learned, ready, need, cleared, open, wait: open && progress.failed === day };
+}
+export function makeTest(data, progress, rnd = Math.random) {
+  const max = maxLevel(data, progress);
+  const items = data.items.filter(i => levelOf(i) === max).map(i => [rnd(), i]).sort((a, b) => a[0] - b[0]).slice(0, TEST_SIZE).map(x => x[1]);
+  return items.map((item, n) => n % 2 ? { type: 'speak', item }
+    : { type: 'listen', item, ...pictureQuestion(data, progress, { retry: item.id, rnd }) });
+}
+// 틀린 문장은 내일 복습. 통과하면 다음 길이가 열린다.
+export function gradeTest(progress, wrongIds, day) {
+  const pass = TEST_SIZE - wrongIds.length >= TEST_PASS;
+  for (const id of wrongIds) markWeak(progress, id, day);
+  if (pass) { progress.passed = LEVELS.find(n => n > (progress.passed || 0)) ?? 99; delete progress.failed; }
+  else progress.failed = day;
+  return pass;
 }
 export const activeItems = (data, progress, length = 'auto') => {
   const known = data.items.filter(i => progress.items[i.id]), max = maxLevel(data, progress, length);

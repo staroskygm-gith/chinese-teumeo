@@ -79,3 +79,5 @@ summary::-webkit-details-marker{display:none}
 
 .quiz .scene{height:84px;font-size:32px;gap:6px}.quiz button.right{border:3px solid var(--good)}.quiz button.wrong{border:3px dashed var(--bad)}
 .two button{flex:1}.two .main{flex:2;width:auto}#picTone{margin:14px 0}#picKo{text-align:center;font-weight:700}
+
+.level{margin:22px 0 0}.level .bar{background:var(--line);margin:10px 0}.level p{margin:0 0 6px}

@@ -1,4 +1,4 @@
-import { newItems, activeItems, maxLevel, pressAt, waitAt, zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
+import { levelStatus, makeTest, gradeTest, TEST_SIZE, TEST_PASS, newItems, activeItems, maxLevel, pressAt, waitAt, zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view');
@@ -63,13 +63,13 @@ function load(b) {
 }
 // 묶음이 끝나기 전에 다음 묶음을 미리 만든다: 남은 부분을 다 들었다고 보고 계획한다
 function prepareNext() {
-  const ahead = structuredClone({ items: S.items, days: S.days });
+  const ahead = structuredClone({ items: S.items, days: S.days, passed: S.passed });
   for (const s of plan.segs.slice(cur)) if (s.item) { markDone(ahead, s.item.id, localDay()); heard.set(s.item.id, ++heardN); }
   upNext = prepare(ahead, false); upNext.catch(() => {});
 }
 async function start(lesson = null) {
   if (loading) return;
-  loading = true; preview = false; error = ''; finished = false; one.pause(); player.pause(); tab = 'listen'; render();
+  loading = true; preview = false; exam = null; error = ''; finished = false; one.pause(); player.pause(); tab = 'listen'; render();
   endless = !S.set.minutes; lessonNow = lesson; heard = new Map(); heardN = 0; idle = 0;
   try {
     load(await prepare(S, true)); loading = false;
@@ -222,6 +222,7 @@ function listenView() {
     ${error ? `<p class="msg bad">${error}</p>` : ''}
     ${!left && fresh ? '<p></p><button id="more">오늘 새 표현 3개 더 배우기</button>' : ''}
     ${left ? '<p></p><button id="look">새 표현을 화면으로 먼저 보기</button>' : ''}
+    ${S.set.length === 'auto' ? levelCard() : ''}
     <h2>듣는 시간</h2>${seg('minutes', [[10, '10분'], [20, '20분'], [30, '30분'], [0, '계속']])}
     ${S.set.minutes ? '' : `<p class="mute">그만 듣기를 누를 때까지 이어져요.${S.set.gate ? ' 한동안 누르지 않으면 스스로 멈춰요.' : ' 자동으로 넘어가는 방법에서는 스스로 멈추지 않아요.'}</p>`}
     <h2>문장 길이</h2>${seg('length', [['auto', '점점 길게'], [3, '짧게만'], [0, '모두']])}
@@ -237,7 +238,18 @@ function listenView() {
 const MODE = { auto: '일주일쯤 복습해 익숙해진 표현부터 한국어가 사라지고 중국어 대화로 바뀌어요. 어려워서 다시 들으면 한국어가 돌아와요.',
   ko: '모든 연습에서 한국어 뜻을 들려줘요.', zh: '한국어가 전혀 나오지 않아요. 새 표현은 화면으로 뜻을 먼저 보고 들으세요.' };
 const upcoming = () => newItems(data, S, S.set.length).slice(0, freshLeft());
-const LENGTH = { auto: '짧은 문장을 다 배우면 조금씩 길어져요. 먼저 배운 긴 문장은 그 길이가 될 때까지 쉬어요.', 3: '세 글자 이하만 나와요.', 0: '길이에 상관없이 과 순서대로 나와요.' };
+const LENGTH = { auto: '충분히 익히고 테스트를 통과하면 조금씩 길어져요. 먼저 배운 긴 문장은 그 길이가 될 때까지 쉬어요.', 3: '세 글자 이하만 나와요.', 0: '길이에 상관없이 과 순서대로 나와요.' };
+function levelCard() {
+  const v = levelStatus(data, S, localDay());
+  if (v.cleared) return '<div class="card level"><b>모든 단계를 통과했어요</b></div>';
+  const name = v.max > 5 ? '6글자 이상' : v.max === 3 ? '3글자까지' : `${v.max}글자`;
+  const text = v.wait ? '오늘은 틀린 문장을 복습하고, 내일 다시 도전하세요.'
+    : v.open ? `충분히 익혔어요. ${TEST_SIZE}문제 중 ${TEST_PASS}개를 맞히면 다음 단계가 열려요.`
+    : v.learned < v.total ? `배운 문장 ${v.learned}/${v.total}. 모두 배우고 ${v.need}개를 충분히 익히면 테스트가 열려요.`
+    : `모두 배웠어요. ${v.need - v.ready}개만 더 익히면 테스트가 열려요. 매일 복습하면 자동으로 익힘이 올라가요.`;
+  return `<div class="card level"><b>${v.step}단계 · ${name}</b><div class="bar"><i style="width:${Math.min(100, v.ready / v.need * 100)}%"></i></div>
+    <p class="mute">익힌 문장 ${Math.min(v.ready, v.need)}/${v.need}</p><p class="mute">${text}</p>${v.open && !v.wait ? '<button class="main" id="examStart">단계 테스트 보기</button>' : ''}</div>`;
+}
 const levelText = () => { const m = maxLevel(data, S, S.set.length); return m > 5 ? '모든 길이' : `${m}글자까지`; };
 const previewView = () => `<h1>오늘의 새 표현</h1><p class="mute">뜻과 상황을 눈으로 익힌 다음, 귀로 연습하세요.</p>${upcoming().map(card).join('')}
   <button class="main" id="start">이제 귀로 연습하기</button><p></p><button id="back">돌아가기</button>`;
@@ -288,7 +300,29 @@ function picView() {
     ${pq.pick ? `<div class="card" id="picTone">${contour(pq.answer.tones, S.set.letters ? pq.answer.py : pq.answer.hint)}<div id="picKo"><button id="picMean">뜻 보기</button></div></div>
     <button class="main" id="picNext">${pq.n < ROUND ? '다음 문제' : '결과 보기'}</button>` : ''}`;
 }
-const quizView = () => `<h1>퀴즈</h1><div class="seg"><button data-quiz="pic" aria-pressed="${quizKind === 'pic'}">그림 고르기</button><button data-quiz="tone" aria-pressed="${quizKind === 'tone'}">성조 듣기</button></div>${quizKind === 'pic' ? picView() : tonesView()}`;
+/* ---------- 단계 테스트 ---------- */
+let exam = null;
+function examView() {
+  const e = exam;
+  if (e.over) return `<div class="stage"><p class="mute">단계 테스트 결과</p><div class="ko">${TEST_SIZE}문제 중 ${TEST_SIZE - e.wrong.length}개 성공</div>
+      <p>${e.pass ? (e.last ? '마지막 단계까지 통과했어요. 정말 대단해요!' : '통과했어요! 다음부터 조금 더 긴 문장이 나와요.') : '아직 조금 부족해요. 틀린 문장을 복습하고 내일 다시 도전해요.'}</p></div>
+    ${e.wrong.length ? `<h2>내일 다시 나올 문장</h2>${e.wrong.map(id => card(data.items.find(i => i.id === id))).join('')}` : ''}<button class="main" id="examEnd">확인</button>`;
+  const q = e.qs[e.n], head = `<h1>단계 테스트</h1><p class="mute">${e.n + 1} / ${TEST_SIZE}</p>`, go = e.n + 1 < TEST_SIZE ? '다음 문제' : '결과 보기';
+  if (q.type === 'listen') return `${head}<p>듣고 맞는 그림을 고르세요.</p><button class="main" id="examHear">🔊 다시 듣기</button>
+    <p class="msg ${e.pick === q.item.id ? 'good' : 'bad'}" role="status">${!e.pick ? '' : e.pick === q.item.id ? '맞아요!' : '초록색 테두리가 정답이에요.'}</p>
+    <div class="quiz">${q.choices.map((c, n) => `<button data-exam="${c.id}" aria-label="그림 ${n + 1}" class="${!e.pick ? '' : c.id === q.item.id ? 'right' : c.id === e.pick ? 'wrong' : ''}">${scene(c)}</button>`).join('')}</div>
+    ${e.pick ? `<p></p><button class="main" id="examNext">${go}</button>` : ''}`;
+  return `${head}<p>중국어로 소리 내어 말한 다음 정답을 들으세요.</p><div class="card" id="examCard">${scene(q.item)}<div class="ko">${esc(q.item.ko)}</div>${e.shown ? contour(q.item.tones, S.set.letters ? q.item.py : q.item.hint) : ''}</div>
+    ${e.shown ? '<p>내가 한 말과 같았나요?</p><div class="btns two"><button class="main" id="examYes">맞게 말했어요</button><button id="examNo">아직 어려워요</button></div><button id="examHear">🔊 다시 듣기</button>' : '<button class="main" id="examShow">말했어요, 정답 듣기</button>'}`;
+}
+const examPlay = () => { const q = exam.qs[exam.n]; playClip(q.type === 'listen' ? q.item[q.voice] : q.item.f, $('#examCard .contour')); };
+function examMove() {
+  exam.n++; exam.pick = null; exam.shown = false;
+  if (exam.n >= TEST_SIZE) { exam.over = true; exam.pass = gradeTest(S, exam.wrong, localDay()); exam.last = S.passed >= 99; save(); }
+  render(); scrollTo(0, 0);
+  if (!exam.over && exam.qs[exam.n].type === 'listen') examPlay();
+}
+const quizView = () => exam ? examView() : `<h1>퀴즈</h1><div class="seg"><button data-quiz="pic" aria-pressed="${quizKind === 'pic'}">그림 고르기</button><button data-quiz="tone" aria-pressed="${quizKind === 'tone'}">성조 듣기</button></div>${quizKind === 'pic' ? picView() : tonesView()}`;
 
 /* ---------- 성조 퀴즈 ---------- */
 let q = null, score = [0, 0];
@@ -312,13 +346,17 @@ function render() {
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !data) return; const d = b.dataset;
-  if (d.tab) { tab = d.tab; preview = false; render(); scrollTo(0, 0); }
+  if (d.tab) { tab = d.tab; preview = false; exam = null; render(); scrollTo(0, 0); }
   else if (d.set) { S.set[d.set] = isNaN(d.v) ? d.v : +d.v; save(); render(); }
   else if (d.clip) { const it = data.items.find(i => [i.f, i.s, i.m].includes(d.clip)); playClip(d.clip, it && b.closest('.card')?.querySelector('.contour')); }
   else if (d.open) { open = d.open; const i = data.items.find(i => i.id === open); openLesson = i.lesson; render(); playClip(i.f, $('.card .contour')); }
   else if (d.lesson) start(+d.lesson);
   else if (d.quiz) { quizKind = d.quiz; render(); }
   else if (d.pic) answerPic(d.pic);
+  else if (d.exam) {
+    if (!exam.pick) { exam.pick = d.exam; const a = exam.qs[exam.n].item; if (d.exam !== a.id) exam.wrong.push(a.id); render(); }
+    playClip(data.items.find(i => i.id === d.exam).f);
+  }
   else if ('toggleLetters' in d) { S.set.letters = !S.set.letters; save(); render(); }
   else if (d.pick) {
     if (!q.pick) { q.pick = +d.pick; score[1]++; if (q.pick === q.t) score[0]++; render(); }
@@ -326,6 +364,9 @@ document.addEventListener('click', e => {
   }
   else ({ start: () => start(), more: () => { extra += 3; start(); }, toggle, next, again, said: press,
     look: () => { preview = true; render(); scrollTo(0, 0); }, back: () => { preview = false; render(); },
+    examStart: () => { player.pause(); exam = { qs: makeTest(data, S), n: 0, wrong: [], pick: null, shown: false }; tab = 'quiz'; render(); scrollTo(0, 0); examPlay(); },
+    examHear: examPlay, examNext: examMove, examYes: examMove, examShow: () => { exam.shown = true; render(); examPlay(); },
+    examNo: () => { exam.wrong.push(exam.qs[exam.n].item.id); examMove(); }, examEnd: () => { exam = null; tab = 'listen'; render(); scrollTo(0, 0); },
     picStart: () => { newRound(); render(); playClip(pq.answer[pq.voice]); },
     picHear: () => playClip(pq.answer[pq.voice]), picSlow: () => playClip(pq.answer.s),
     picNext: () => { nextPic(); render(); scrollTo(0, 0); if (!pq.over) playClip(pq.answer[pq.voice]); },
