@@ -8,6 +8,26 @@ export const framesFor = sec => Math.max(1, Math.round(sec / FRAME_SEC));
 
 const pause = sec => ({ sil: framesFor(sec) });
 
+// 문장 길이 단계: 글자 수 3 이하 → 4 → 5 → 그 이상. 짧은 것부터 배우고 긴 문장은 차례가 올 때까지 쉰다.
+export const LEVELS = [3, 4, 5, 99];
+export const levelOf = it => LEVELS.find(n => it.py.length <= n);
+// length: 'auto'(점점 길게) | 3(짧게만) | 0(길이 상관없이 과 순서대로)
+export function newItems(data, progress, length = 'auto', lesson = null) {
+  const list = data.items.filter(i => !progress.items[i.id] && (lesson === null || i.lesson === lesson));
+  if (length === 0 || lesson !== null) return list;
+  const sorted = list.map((i, n) => [levelOf(i), n, i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+  return length === 'auto' ? sorted : sorted.filter(i => levelOf(i) <= length);
+}
+export function maxLevel(data, progress, length = 'auto') {
+  if (length !== 'auto') return length || 99;
+  const next = newItems(data, progress)[0];
+  return next ? levelOf(next) : 99;
+}
+export const activeItems = (data, progress, length = 'auto') => {
+  const known = data.items.filter(i => progress.items[i.id]), max = maxLevel(data, progress, length);
+  return known.filter(i => levelOf(i) <= max);
+};
+
 // 한국어 도움은 표현마다 단계에 따라 줄어든다: 2 = 뜻까지, 1 = 상대 말의 뜻만, 0 = 중국어만
 export const ZH_STAGE = 4, ZH_GUIDE_COUNT = 30;
 export const zhOnlyCount = progress => Object.values(progress.items).filter(i => i.stage >= ZH_STAGE).length;
@@ -27,7 +47,7 @@ export function kindFor(stage, mode, turnNo) {
 }
 
 // ko: 새 표현에서 한국어를 얼마나 쓰는가. 'full' | 'once'(뜻 한 번만) | 'none'
-export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = 'full', gate = false }) {
+export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = 'full', gate = false, easy = false }) {
   const turn = (clip, extra) => pause((dur[clip] * 1.2 + extra) * pauseScale);
   const q = it.q;
   // 따라 말하기. gate면 두 번 말할 틈을 주고, 버튼을 눌러야 'ok' 소리와 함께 넘어간다.
@@ -43,18 +63,21 @@ export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = '
   };
   // 떠올려 말하기. 먼저 말했으면 눌러서 바로 정답을 들을 수 있다.
   const ask = extra => ['chime', gate ? { ...turn(it.f, extra), skip: true } : turn(it.f, extra)];
+  const model = easy ? it.s : it.f;   // 아직 낯선 긴 문장은 정답도 천천히
   if (kind === 'learn') {
     const p = [cues.new, pause(.3)];
     if (ko !== 'none') p.push(it.k, pause(.6));
     p.push(it.f, pause(.9), it.s, turn(it.s, .8));
     if (it.chunks.length) {
       p.push(cues.chunk, pause(.3));
-      for (const c of it.chunks) p.push(c.c, pause(.4), ...(ko === 'full' ? [c.k, pause(.4)] : []), ...say(c.c, .8));
+      for (const c of it.chunks) p.push(c.c, pause(.4), ...(ko === 'full' ? [c.k, pause(.4)] : []), ...(it.steps.length ? [c.c, pause(.6)] : say(c.c, .8)));
+      for (const s of it.steps) p.push(...say(s.c, .8));
     }
     p.push(cues.whole, pause(.3), ...say(it.s, .8), ...say(it.f, .8));
     p.push(cues.you, pause(.3), ko === 'full' ? it.k : q.m, pause(.15), ...ask(2), ...(ko === 'full' ? say(it.f, .6) : reply(.6)));
     return p;
   }
+  if (kind === 'relearn') return partsFor('learn', it, { dur, cues, pauseScale, help, ko, gate, easy }).slice(2);   // '새로운 표현' 안내 빼고
   if (kind === 'dialog') {
     const p = [q.m, pause(.4)];
     if (help >= 1) p.push(q.k, pause(.5), q.m, pause(.3));
@@ -66,23 +89,24 @@ export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = '
   if (kind === 'echo') return [it.m, turn(it.m, 1), ...say(it.f, 1)];
   if (kind === 'listen')
     return [it.m, turn(it.m, 1.6), it.k, pause(.5), ...say(it.f, .8)];
-  if (gate) return [it.k, pause(.15), ...ask(2), it.m, pause(.5), ...say(it.f, .7)];
-  return [it.k, pause(.15), ...ask(2), ...say(it.f, .7), it.m, turn(it.m, .4)];
+  if (gate) return [it.k, pause(.15), ...ask(2), it.m, pause(.5), ...say(model, .7)];
+  return [it.k, pause(.15), ...ask(2), ...say(model, .7), it.m, turn(it.m, .4)];
 }
 
 export const partSec = (p, dur) => typeof p === 'string' ? dur[p] : p.sil * FRAME_SEC;
 
-export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pauseScale = 1, lesson = null, mode = 'auto', gate = false, chain = false, first = true, heard = new Map() }) {
+export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pauseScale = 1, lesson = null, mode = 'auto', gate = false, length = 'auto', chain = false, first = true, heard = new Map() }) {
   // 안내 말도 충분히 익숙해지면 중국어로 바뀐다
   const zhGuide = mode === 'zh' || (mode === 'auto' && zhOnlyCount(progress) >= ZH_GUIDE_COUNT);
   const cues = zhGuide ? data.cuesZh : data.cues;
   const ko = mode === 'zh' ? 'none' : zhGuide ? 'once' : 'full';
   const ctx = { dur: data.dur, cues, pauseScale, ko, gate };
-  const items = lesson === null ? data.items : data.items.filter(i => i.lesson === lesson);
   const st = id => progress.items[id];
-  const known = items.filter(i => st(i.id));
+  let known = lesson === null ? activeItems(data, progress, length) : data.items.filter(i => st(i.id) && i.lesson === lesson);
+  if (!known.length && lesson === null && !newItems(data, progress, length).slice(0, Math.max(0, newLimit)).length) known = data.items.filter(i => st(i.id));
   const due = known.filter(i => st(i.id).due <= day).sort((a, b) => st(a.id).due - st(b.id).due);
-  const news = items.filter(i => !st(i.id)).slice(0, Math.max(0, newLimit));
+  const news = newItems(data, progress, length, lesson).slice(0, Math.max(0, newLimit));
+
   const target = minutes * 60, segs = [], lastPos = new Map();
   const pool = [...known]; let t = 0, pending = [], recalls = 0;
 
@@ -98,12 +122,14 @@ export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pau
     segs.push({ kind, item, parts, start, end: t, help, gates, skips });
   };
   const add = (kind, it) => {
-    const help = kind === 'learn' ? (ko === 'none' ? 0 : 2) : helpFor(st(it.id)?.stage || 0, mode);
-    push(kind, it, partsFor(kind, it, { ...ctx, help }), help);
+    const help = kind === 'learn' || kind === 'relearn' ? (ko === 'none' ? 0 : 2) : helpFor(st(it.id)?.stage || 0, mode);
+    push(kind, it, partsFor(kind, it, { ...ctx, help, easy: it.py.length >= 5 && (st(it.id)?.stage || 0) < 3 }), help);
     lastPos.set(it.id, segs.length);
     if (kind !== 'learn') recalls++;
   };
-  const review = it => add(kindFor(st(it.id)?.stage || 0, mode, recalls), it);
+  // 닷새 넘게 쉰 낯선 긴 문장은 늘려 말하기부터 다시
+  const rusty = it => { const s = st(it.id); return s && !lastPos.has(it.id) && it.steps.length > 0 && s.stage < 3 && day - s.last >= 5; };
+  const review = it => add(rusty(it) ? 'relearn' : kindFor(st(it.id)?.stage || 0, mode, recalls), it);
 
   if (!known.length && !news.length) return { segs, total: 0 };
   push('cue', null, first ? [cues.start, pause(.8)] : [pause(.3)]);
@@ -119,7 +145,7 @@ export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pau
     }
     if (due.length) { review(due.shift()); continue; }
     // 남는 시간: 가장 오래전에 나온 표현을, 고른 시간이 찰 때까지
-    const filler = pool.filter(i => (!lastPos.has(i.id) || segs.length - lastPos.get(i.id) >= 2))
+    const filler = pool.filter(i => i !== last.item)
       .sort((a, b) => (lastPos.get(a.id) || 0) - (lastPos.get(b.id) || 0) || (heard.get(a.id) || 0) - (heard.get(b.id) || 0) || (st(a.id)?.last || 0) - (st(b.id)?.last || 0))[0];
     if (filler) { review(filler); continue; }
     if (news.length) { const it = news.shift(); add('learn', it); pool.push(it); continue; }
@@ -164,10 +190,10 @@ export function markWeak(progress, id, day) {
 
 // 그림 퀴즈: 배운 표현에서 낸다. 6개가 안 되면 앞 과의 표현으로 채운다.
 export const QUIZ_MIN = 6;
-export function pictureQuestion(data, progress, { recent = [], retry = null, rnd = Math.random } = {}) {
-  const known = data.items.filter(i => progress.items[i.id]);
+export function pictureQuestion(data, progress, { recent = [], retry = null, rnd = Math.random, length = 'auto' } = {}) {
+  const known = activeItems(data, progress, length);
   const pool = known.length >= QUIZ_MIN ? known
-    : [...known, ...data.items.filter(i => !progress.items[i.id]).slice(0, QUIZ_MIN - known.length)];
+    : [...known, ...newItems(data, progress, length).slice(0, QUIZ_MIN - known.length)];
   const pick = a => a[Math.floor(rnd() * a.length)];
   const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const fresh = pool.filter(i => !recent.includes(i.id));

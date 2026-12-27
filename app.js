@@ -1,11 +1,11 @@
-import { pressAt, waitAt, zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
+import { newItems, activeItems, maxLevel, pressAt, waitAt, zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const KEY = 'teumeo.v1';
 const S = Object.assign({ items: {}, days: {}, set: {} }, JSON.parse(localStorage.getItem(KEY) || '{}'));
-S.set = Object.assign({ minutes: 10, fresh: 5, pause: 1, letters: false, mode: 'auto', gate: 1 }, S.set);
+S.set = Object.assign({ minutes: 10, fresh: 5, pause: 1, letters: false, mode: 'auto', gate: 1, length: 'auto' }, S.set);
 if (![0, 10, 20, 30].includes(S.set.minutes)) S.set.minutes = 10;
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 const url = n => `audio/${n}.mp3`;
@@ -50,7 +50,7 @@ async function prepare(progress, first) {
   const day = localDay(), left = Math.max(0, S.set.fresh + extra - (progress.days[day]?.fresh || 0));
   const p = buildPlan(data, progress, { day, minutes: endless ? 10 : lessonNow === null ? S.set.minutes : 15,
     newLimit: lessonNow === null ? left : Infinity, pauseScale: S.set.pause, lesson: lessonNow, mode: S.set.mode, gate: !!S.set.gate,
-    chain: endless, first, heard });
+    length: S.set.length, chain: endless, first, heard });
   const names = [...new Set(p.segs.flatMap(s => s.parts).filter(x => typeof x === 'string'))];
   const get = async n => { const r = await fetch(url(n)); if (!r.ok) throw Error(n); return new Uint8Array(await r.arrayBuffer()); };
   const clips = new Map(await Promise.all(names.map(async n => [n, await get(n)])));
@@ -169,7 +169,7 @@ function partAt() {
 }
 function turnText({ s, p, prev, len }) {
   if (!s.item || !p) return '';
-  const i = s.item, zh = [i.f, i.s, i.m, ...i.chunks.map(c => c.c)];
+  const i = s.item, zh = [i.f, i.s, i.m, ...i.chunks.map(c => c.c), ...i.steps.map(c => c.c)];
   if (typeof p === 'string') return p === i.q.m ? '👂 상대가 말해요' : zh.includes(p) ? '👂 들어 보세요' : '';
   if (prev === 'chime') return '🎤 중국어로 말해 보세요';
   if (p.gate) return reps ? `🎤 다시 두 번 말하고 누르세요 (반복 ${reps})` : '🎤 두 번 말하고 누르세요';
@@ -191,7 +191,7 @@ function animate() {
 for (const a of [one, player]) a.addEventListener('play', () => { raf ||= requestAnimationFrame(animate); });
 for (const e of ['ended', 'pause']) one.addEventListener(e, () => drawTone(toneSvg, null));
 
-const KIND = { learn: '새 표현', recall: '떠올려 말하기', listen: '듣고 뜻 맞히기', dialog: '대화하기', echo: '따라 말하기', cue: '준비' };
+const KIND = { learn: '새 표현', relearn: '다시 익히기', recall: '떠올려 말하기', listen: '듣고 뜻 맞히기', dialog: '대화하기', echo: '따라 말하기', cue: '준비' };
 function showSeg() {
   const s = plan?.segs[cur]; if (!s) return;
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({
@@ -213,17 +213,19 @@ function listenView() {
     <h2>이어폰 버튼</h2><p class="mute">${S.set.gate ? '<b>말할 틈에 한 번</b> 누르면 진행하고, 누르지 않으면 방금 들은 중국어를 다시 들려줘요. 대화에서는 상대 말부터 다시 나와요. 다른 때 한 번 누르면 멈춰요.' : '한 번 누르면 재생하거나 멈춰요.'} 두 번 누르면 다음으로 넘어가고, 세 번 누르면 다시 듣고 내일 복습에 넣어요. 이어폰에 따라 다를 수 있어요.</p>
     <button id="stop">그만 듣기</button>`;
   if (preview) return previewView();
-  const day = localDay(), known = Object.values(S.items), due = known.filter(i => i.due <= day).length;
-  const left = Math.min(freshLeft(), data.items.length - known.length);
+  const day = localDay(), known = Object.values(S.items), active = activeItems(data, S, S.set.length), due = active.filter(i => S.items[i.id].due <= day).length, resting = known.length - active.length, fresh = newItems(data, S, S.set.length).length;
+  const left = Math.min(freshLeft(), fresh);
   return `<h1>${finished ? '잘하셨어요. 한 번 더 들을까요?' : '귀로 듣고, 입으로 말해요'}</h1>
     <p class="mute">한국어를 듣고 종소리가 나면 중국어로 말해 보세요. 곧 정답이 나와요. 화면은 꺼도 돼요.</p>
     <div class="stats"><div><b>${Math.floor(today().sec / 60)}분</b><span class="mute">오늘 들은 시간</span></div><div><b>${due}</b><span class="mute">복습할 표현</span></div><div><b>${known.length}/${data.items.length}</b><span class="mute">배운 표현</span></div><div><b>${zhOnlyCount(S)}</b><span class="mute">중국어로만</span></div></div>
     <button class="main" id="start">${left ? `새 표현 ${left}개와 함께 시작` : '복습 시작'}</button>
     ${error ? `<p class="msg bad">${error}</p>` : ''}
-    ${!left && known.length < data.items.length ? '<p></p><button id="more">오늘 새 표현 3개 더 배우기</button>' : ''}
+    ${!left && fresh ? '<p></p><button id="more">오늘 새 표현 3개 더 배우기</button>' : ''}
     ${left ? '<p></p><button id="look">새 표현을 화면으로 먼저 보기</button>' : ''}
     <h2>듣는 시간</h2>${seg('minutes', [[10, '10분'], [20, '20분'], [30, '30분'], [0, '계속']])}
     ${S.set.minutes ? '' : `<p class="mute">그만 듣기를 누를 때까지 이어져요.${S.set.gate ? ' 한동안 누르지 않으면 스스로 멈춰요.' : ' 자동으로 넘어가는 방법에서는 스스로 멈추지 않아요.'}</p>`}
+    <h2>문장 길이</h2>${seg('length', [['auto', '점점 길게'], [3, '짧게만'], [0, '모두']])}
+    <p class="mute">지금은 <b>${levelText()}</b> 나와요. ${LENGTH[S.set.length]}${resting ? ` 쉬는 문장 ${resting}개.` : ''}</p>
     <h2>하루 새 표현</h2>${seg('fresh', [[3, '3개'], [5, '5개'], [8, '8개']])}
     <h2>넘어가는 방법</h2>${seg('gate', [[1, '말하고 누르기'], [0, '자동으로']])}
     <p class="mute">${S.set.gate ? '중국어를 두 번 따라 말하고 이어폰이나 화면을 누르면 넘어가요. 누르지 않으면 5번까지 다시 들려주고, 그래도 누르지 않으면 내일 복습에 넣어요.' : '누르지 않아도 계속 이어져요. 손을 쓰기 어려울 때 좋아요.'}</p>
@@ -234,7 +236,9 @@ function listenView() {
 }
 const MODE = { auto: '일주일쯤 복습해 익숙해진 표현부터 한국어가 사라지고 중국어 대화로 바뀌어요. 어려워서 다시 들으면 한국어가 돌아와요.',
   ko: '모든 연습에서 한국어 뜻을 들려줘요.', zh: '한국어가 전혀 나오지 않아요. 새 표현은 화면으로 뜻을 먼저 보고 들으세요.' };
-const upcoming = () => data.items.filter(i => !S.items[i.id]).slice(0, freshLeft());
+const upcoming = () => newItems(data, S, S.set.length).slice(0, freshLeft());
+const LENGTH = { auto: '짧은 문장을 다 배우면 조금씩 길어져요. 먼저 배운 긴 문장은 그 길이가 될 때까지 쉬어요.', 3: '세 글자 이하만 나와요.', 0: '길이에 상관없이 과 순서대로 나와요.' };
+const levelText = () => { const m = maxLevel(data, S, S.set.length); return m > 5 ? '모든 길이' : `${m}글자까지`; };
 const previewView = () => `<h1>오늘의 새 표현</h1><p class="mute">뜻과 상황을 눈으로 익힌 다음, 귀로 연습하세요.</p>${upcoming().map(card).join('')}
   <button class="main" id="start">이제 귀로 연습하기</button><p></p><button id="back">돌아가기</button>`;
 function phrasesView() {
@@ -249,6 +253,7 @@ const card = i => `<div class="card">${scene(i)}<div class="ko">${esc(i.ko)}</di
   ${S.set.letters ? `<p class="zh" lang="zh-CN">${esc(i.zh)}</p>` : ''}
   <div class="btns"><button data-clip="${i.f}">보통</button><button data-clip="${i.s}">천천히</button><button data-clip="${i.m}">남자 목소리</button></div>
   ${i.chunks.length ? `<p class="mute">나눠서 듣기</p><div class="btns">${i.chunks.map(c => `<button data-clip="${c.c}">${esc(c.ko)}</button>`).join('')}</div>` : ''}
+  ${i.steps.length ? `<p class="mute">뒤에서부터 늘려 말하기</p><div class="btns">${i.steps.map(s => `<button data-clip="${s.c}">${esc(i.hint.slice(-s.n).join(' '))}</button>`).join('')}</div>` : ''}
   <p class="mute">이럴 때 말해요</p><div class="btns"><button data-clip="${i.q.m}">상대: ${esc(i.q.ko)}${S.set.letters ? `<br><span lang="zh-CN">${esc(i.q.zh)}</span>` : ''}</button></div></div>`;
 
 /* ---------- 그림 퀴즈 ---------- */
@@ -259,7 +264,7 @@ function nextPic() {
   if (pq.n >= ROUND) { pq.over = true; return; }
   pq.n++;
   const k = pq.retry.findIndex(r => r.at <= pq.n), again = k < 0 ? null : pq.retry.splice(k, 1)[0].id;
-  Object.assign(pq, pictureQuestion(data, S, { recent: pq.recent.slice(-4), retry: again }), { pick: null });
+  Object.assign(pq, pictureQuestion(data, S, { recent: pq.recent.slice(-4), retry: again, length: S.set.length }), { pick: null });
   pq.recent.push(pq.answer.id);
 }
 function answerPic(id) {
@@ -274,7 +279,7 @@ function answerPic(id) {
 }
 function picView() {
   if (!pq) return `<p class="mute">중국어를 듣고 맞는 그림을 고르세요. 한 번에 ${ROUND}문제예요.</p>
-    ${Object.keys(S.items).length < QUIZ_MIN ? '<p class="mute">아직 배운 표현이 적어서 앞 과의 표현도 함께 나와요.</p>' : ''}<button class="main" id="picStart">시작하기</button>`;
+    ${activeItems(data, S, S.set.length).length < QUIZ_MIN ? '<p class="mute">아직 배운 표현이 적어서 앞 과의 표현도 함께 나와요.</p>' : ''}<button class="main" id="picStart">시작하기</button>`;
   if (pq.over) return `<div class="stage"><p class="mute">결과</p><div class="ko">${ROUND}문제 중 ${pq.right}개 맞혔어요</div><p>${pq.right === ROUND ? '귀로 듣고 바로 뜻을 떠올렸네요.' : '틀린 표현 중 배운 것은 내일 이어폰 복습에 나와요.'}</p></div><button class="main" id="picStart">한 번 더 하기</button>`;
   const ok = pq.pick === pq.answer.id;
   return `<p class="mute">${pq.n} / ${ROUND}</p><div class="btns two"><button class="main" id="picHear">🔊 다시 듣기</button><button id="picSlow">천천히</button></div>
