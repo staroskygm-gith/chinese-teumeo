@@ -1,4 +1,5 @@
 import { levelStatus, makeTest, gradeTest, TEST_SIZE, TEST_PASS, newItems, activeItems, maxLevel, pressAt, waitAt, zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
+import { track, compare } from './pitch.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view');
@@ -36,7 +37,84 @@ const scene = i => `<div class="scene" aria-hidden="true">${i.scene.map(([c, m],
 /* ---------- 짧은 소리 하나 재생 ---------- */
 const one = new Audio();
 let toneSvg = null;
-function playClip(n, svg = null) { drawTone(toneSvg, null); toneSvg = svg; player.pause(); one.src = url(n); one.play().catch(() => {}); }
+function playClip(n, svg = null) { mine.pause(); drawTone(toneSvg, null); toneSvg = svg; player.pause(); one.src = url(n); one.play().catch(() => {}); }
+
+/* ---------- 내 소리 녹음과 높낮이 비교 (기기 안에서만 처리, 저장하지 않음) ---------- */
+let rec = null;   // { id, phase: 'on' | 'busy' | 'done' | 'err', msg, url, res, stop }
+const mine = new Audio();
+const decode = async buf => { const b = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(buf); return b.getChannelData(0); };
+const voiceBase = () => { const v = [...(S.voice || [])].sort((a, b) => a - b); return v.length >= 5 ? v[v.length >> 1] : null; };
+function recReset() { if (rec?.stop) rec.stop(true); if (rec?.url) URL.revokeObjectURL(rec.url); mine.pause(); rec = null; }
+function recShow() {
+  document.querySelectorAll('[data-rec]').forEach(e => { e.innerHTML = recHtml(data.items.find(i => i.id === e.dataset.rec)); });
+}
+function curves(r, labels) {
+  const W = 320, y = v => Math.max(6, Math.min(114, 60 - v * 5.5)), x = i => 6 + i / (r.n - 1) * (W - 12);
+  const line = a => { let d = '', pen = false; a.forEach((v, i) => { if (v === null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`; pen = true; }); return d; };
+  return `<svg class="curves" viewBox="0 0 ${W} 142" role="img" aria-label="원음과 내 소리의 높낮이 곡선">${r.cut.slice(1, -1).map(c => `<line x1="${x(c)}" x2="${x(c)}" y1="4" y2="116"/>`).join('')}
+    <path class="theirs" d="${line(r.ref)}"/><path class="mine" d="${line(r.me)}"/>${labels.map((l, k) => `<text x="${x((r.cut[k] + r.cut[k + 1]) / 2)}" y="136">${esc(l)}</text>`).join('')}</svg>`;
+}
+function recHtml(i) {
+  const r = rec?.id === i.id ? rec : null, btn = t => `<button data-recgo="${i.id}">🎤 ${t}</button>`;
+  if (!r) return btn('내 소리 비교하기');
+  if (r.phase === 'on') return `<button class="main live" data-recstop>듣고 있어요. 지금 말하세요</button><p class="mute">말을 멈추면 저절로 끝나요.</p>`;
+  if (r.phase === 'busy') return '<p class="mute">비교하고 있어요</p>';
+  const play = r.url ? '<button data-recplay="mine">내 소리</button>' : '';
+  if (r.phase === 'err') return `<p class="msg bad">${r.msg}</p><div class="btns">${btn('다시 말하기')}${play}</div>`;
+  const names = S.set.letters ? i.py : i.hint, fix = r.res.syl.map((s, k) => [s, names[k]]).filter(([s]) => s.state === 'fix'), near = r.res.syl.map((s, k) => s.state === 'near' ? names[k] : null).filter(Boolean), ok = r.res.syl.some(s => s.state === 'ok');
+  return `${curves(r.res, names)}<p class="mute legend"><i class="a"></i>원음 <i class="b"></i>내 소리</p>
+    ${fix.length ? fix.map(([s, n]) => `<p><b>${esc(n)}</b> ${s.tip}</p>`).join('') + (near.length ? `<p class="mute"><b>${esc(near.join(', '))}</b> 곡선도 비교해 보세요</p>` : '') : `<p><b>${near.length ? `거의 비슷해요. ‘${esc(near.join(', '))}’ 소리를 비교해 보세요.` : ok ? '높낮이가 원음과 비슷해요!' : '이번 소리는 판단하기 어려워요. 곡선과 소리로 비교해 보세요.'}</b></p>`}
+    <div class="btns"><button data-recplay="both">번갈아 듣기</button>${play}${btn('다시 말하기')}</div>`;
+}
+async function recGo(id) {
+  recReset(); player.pause(); one.pause();
+  const me = rec = { id, phase: 'busy' }, item = data.items.find(i => i.id === id);
+  const fail = msg => { if (rec !== me) return; me.phase = 'err'; me.msg = msg; recShow(); };
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return fail('이 브라우저에서는 녹음할 수 없어요. 크롬에서 열어 주세요.');
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } }); }
+  catch (e) { return fail(e.name === 'NotAllowedError' ? '마이크를 쓸 수 없어요. 크롬의 사이트 설정에서 마이크를 허용해 주세요.' : '마이크를 찾지 못했어요.'); }
+  const close = () => stream.getTracks().forEach(t => t.stop());   // 바로 닫아야 블루투스 음질이 돌아온다
+  if (rec !== me) return close();
+  const ctx = new AudioContext(), an = ctx.createAnalyser(), buf = new Float32Array(an.fftSize = 1024), mr = new MediaRecorder(stream), parts = [];
+  ctx.createMediaStreamSource(stream).connect(an);
+  mr.ondataavailable = e => parts.push(e.data);
+  const t0 = performance.now(); let floor = null, heardAt = 0, loudAt = 0, dropped = false;
+  const max = 2500 + data.dur[item.s] * 1000 + 2000;
+  const timer = setInterval(() => {
+    an.getFloatTimeDomainData(buf); const v = Math.sqrt(buf.reduce((s, x) => s + x * x, 0) / buf.length), t = performance.now();
+    if (t - t0 < 250) { floor = floor === null ? v : Math.min(floor, v); return; }
+    if (v > Math.max(floor * 3, .012)) { heardAt ||= t; loudAt = t; }
+    if ((heardAt && t - loudAt > 900) || (!heardAt && t - t0 > 5000) || t - t0 > max + 3000) me.stop();
+  }, 50);
+  me.stop = drop => { dropped = !!drop; clearInterval(timer); me.stop = null; if (mr.state !== 'inactive') mr.stop(); };
+  mr.onstop = async () => {
+    close(); ctx.close();
+    if (dropped || rec !== me) return;
+    me.phase = 'busy'; recShow();
+    try {
+      const blob = new Blob(parts, { type: mr.mimeType }); me.url = URL.createObjectURL(blob);
+      const [u, r] = await Promise.all([blob.arrayBuffer().then(decode), fetch(url(item.f)).then(x => x.arrayBuffer()).then(decode)]);
+      const tu = track(u, 16000), tr = track(r, 16000);
+      if (rec !== me) return;
+      const res = tu && compare(tr, tu, item.tones, voiceBase());
+      if (!res) return fail('목소리가 잘 안 들렸어요. 조금 더 크게 말해 보세요.');
+      S.voice = [...(S.voice || []), Math.round(tu.hz)].slice(-30); save();
+      me.res = res; me.phase = 'done';
+      if (exam && !exam.over && exam.qs[exam.n].item.id === id && !exam.shown) { exam.shown = true; render(); } else recShow();
+      recPlay('both');
+    } catch { fail('녹음을 분석하지 못했어요. 다시 말해 보세요.'); }
+  };
+  mr.start(); me.phase = 'on'; recShow();
+}
+function recPlay(what) {
+  if (!rec?.url) return;
+  const r = rec, item = data.items.find(i => i.id === r.id);
+  const my = () => { if (rec !== r) return; one.pause(); mine.src = r.url; mine.play().catch(() => {}); };
+  mine.pause();
+  if (what === 'mine') return my();
+  playClip(item.f); one.addEventListener('ended', my, { once: true });
+}
 
 /* ---------- 이어폰 세션 ---------- */
 const player = new Audio();
@@ -69,7 +147,7 @@ function prepareNext() {
 }
 async function start(lesson = null) {
   if (loading) return;
-  loading = true; preview = false; exam = null; error = ''; finished = false; one.pause(); player.pause(); tab = 'listen'; render();
+  loading = true; preview = false; exam = null; recReset(); error = ''; finished = false; one.pause(); player.pause(); tab = 'listen'; render();
   endless = !S.set.minutes; lessonNow = lesson; heard = new Map(); heardN = 0; idle = 0;
   try {
     load(await prepare(S, true)); loading = false;
@@ -264,6 +342,7 @@ function phrasesView() {
 const card = i => `<div class="card">${scene(i)}<div class="ko">${esc(i.ko)}</div>${contour(i.tones, S.set.letters ? i.py : i.hint)}
   ${S.set.letters ? `<p class="zh" lang="zh-CN">${esc(i.zh)}</p>` : ''}
   <div class="btns"><button data-clip="${i.f}">보통</button><button data-clip="${i.s}">천천히</button><button data-clip="${i.m}">남자 목소리</button></div>
+  <div class="rec" data-rec="${i.id}">${recHtml(i)}</div>
   ${i.chunks.length ? `<p class="mute">나눠서 듣기</p><div class="btns">${i.chunks.map(c => `<button data-clip="${c.c}">${esc(c.ko)}</button>`).join('')}</div>` : ''}
   ${i.steps.length ? `<p class="mute">뒤에서부터 늘려 말하기</p><div class="btns">${i.steps.map(s => `<button data-clip="${s.c}">${esc(i.hint.slice(-s.n).join(' '))}</button>`).join('')}</div>` : ''}
   <p class="mute">이럴 때 말해요</p><div class="btns"><button data-clip="${i.q.m}">상대: ${esc(i.q.ko)}${S.set.letters ? `<br><span lang="zh-CN">${esc(i.q.zh)}</span>` : ''}</button></div></div>`;
@@ -313,11 +392,12 @@ function examView() {
     <div class="quiz">${q.choices.map((c, n) => `<button data-exam="${c.id}" aria-label="그림 ${n + 1}" class="${!e.pick ? '' : c.id === q.item.id ? 'right' : c.id === e.pick ? 'wrong' : ''}">${scene(c)}</button>`).join('')}</div>
     ${e.pick ? `<p></p><button class="main" id="examNext">${go}</button>` : ''}`;
   return `${head}<p>중국어로 소리 내어 말한 다음 정답을 들으세요.</p><div class="card" id="examCard">${scene(q.item)}<div class="ko">${esc(q.item.ko)}</div>${e.shown ? contour(q.item.tones, S.set.letters ? q.item.py : q.item.hint) : ''}</div>
+    <div class="rec" data-rec="${q.item.id}">${recHtml(q.item)}</div>
     ${e.shown ? '<p>내가 한 말과 같았나요?</p><div class="btns two"><button class="main" id="examYes">맞게 말했어요</button><button id="examNo">아직 어려워요</button></div><button id="examHear">🔊 다시 듣기</button>' : '<button class="main" id="examShow">말했어요, 정답 듣기</button>'}`;
 }
 const examPlay = () => { const q = exam.qs[exam.n]; playClip(q.type === 'listen' ? q.item[q.voice] : q.item.f, $('#examCard .contour')); };
 function examMove() {
-  exam.n++; exam.pick = null; exam.shown = false;
+  recReset(); exam.n++; exam.pick = null; exam.shown = false;
   if (exam.n >= TEST_SIZE) { exam.over = true; exam.pass = gradeTest(S, exam.wrong, localDay()); exam.last = S.passed >= 99; save(); }
   render(); scrollTo(0, 0);
   if (!exam.over && exam.qs[exam.n].type === 'listen') examPlay();
@@ -346,10 +426,13 @@ function render() {
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !data) return; const d = b.dataset;
-  if (d.tab) { tab = d.tab; preview = false; exam = null; render(); scrollTo(0, 0); }
+  if (d.recgo) recGo(d.recgo);
+  else if ('recstop' in d) rec?.stop?.();
+  else if (d.recplay) recPlay(d.recplay);
+  else if (d.tab) { recReset(); tab = d.tab; preview = false; exam = null; render(); scrollTo(0, 0); }
   else if (d.set) { S.set[d.set] = isNaN(d.v) ? d.v : +d.v; save(); render(); }
   else if (d.clip) { const it = data.items.find(i => [i.f, i.s, i.m].includes(d.clip)); playClip(d.clip, it && b.closest('.card')?.querySelector('.contour')); }
-  else if (d.open) { open = d.open; const i = data.items.find(i => i.id === open); openLesson = i.lesson; render(); playClip(i.f, $('.card .contour')); }
+  else if (d.open) { recReset(); open = d.open; const i = data.items.find(i => i.id === open); openLesson = i.lesson; render(); playClip(i.f, $('.card .contour')); }
   else if (d.lesson) start(+d.lesson);
   else if (d.quiz) { quizKind = d.quiz; render(); }
   else if (d.pic) answerPic(d.pic);
@@ -376,7 +459,7 @@ document.addEventListener('click', e => {
     hear: () => playClip(data.tones[q.k][q.t - 1]), nextq: () => { newQ(); render(); playClip(data.tones[q.k][q.t - 1]); } })[b.id]?.();
 });
 view.addEventListener('toggle', e => { if (e.target.open) openLesson = +e.target.dataset.l; }, true);
-document.addEventListener('visibilitychange', () => { save(); if (!document.hidden && !plan) render(); });
+document.addEventListener('visibilitychange', () => { save(); if (document.hidden && rec?.phase === 'on') { recReset(); recShow(); } if (!document.hidden && !plan) render(); });
 
 /* ---------- 오프라인 저장 ---------- */
 let off = '';

@@ -81,3 +81,9 @@ summary::-webkit-details-marker{display:none}
 .two button{flex:1}.two .main{flex:2;width:auto}#picTone{margin:14px 0}#picKo{text-align:center;font-weight:700}
 
 .level{margin:22px 0 0}.level .bar{background:var(--line);margin:10px 0}.level p{margin:0 0 6px}
+
+.rec{margin:12px 0}.curves{display:block;width:100%;height:auto}.curves path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.curves .theirs{stroke:var(--mute);stroke-width:11;opacity:.45}.curves .mine{stroke:var(--mari);stroke-width:4}
+.curves line{stroke:var(--line);stroke-dasharray:3 4}.curves text{fill:currentColor;font-size:14px;text-anchor:middle}
+.legend i{display:inline-block;width:20px;height:9px;border-radius:5px;margin:0 6px 1px 0}.legend .a{background:var(--mute);opacity:.6}.legend .b{background:var(--mari);height:4px;margin-left:14px;margin-bottom:3px}
+.live{animation:pulse 1.5s ease-in-out infinite}@keyframes livep{50%{opacity:.75}}.live{animation-name:livep}@media(prefers-reduced-motion:reduce){.live{animation:none}}
