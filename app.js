@@ -6,6 +6,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 const KEY = 'teumeo.v1';
 const S = Object.assign({ items: {}, days: {}, set: {} }, JSON.parse(localStorage.getItem(KEY) || '{}'));
 S.set = Object.assign({ minutes: 10, fresh: 5, pause: 1, letters: false, mode: 'auto', gate: 1 }, S.set);
+if (![0, 10, 20, 30].includes(S.set.minutes)) S.set.minutes = 10;
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 const url = n => `audio/${n}.mp3`;
 let preview = false, data, tab = 'listen', open = null, openLesson = 0, extra = 0;
@@ -43,19 +44,35 @@ let plan = null, cur = 0, lastT = 0, blobUrl = null, loading = false, error = ''
 const today = () => S.days[localDay()] ??= { sec: 0, fresh: 0 };
 const freshLeft = () => Math.max(0, S.set.fresh + extra - today().fresh);
 
+// 한 묶음의 계획과 오디오를 만든다. '계속'(minutes 0)은 10분 묶음을 끊임없이 잇는다.
+let endless = false, lessonNow = null, heard = new Map(), heardN = 0, upNext = null, idle = 0;
+async function prepare(progress, first) {
+  const day = localDay(), left = Math.max(0, S.set.fresh + extra - (progress.days[day]?.fresh || 0));
+  const p = buildPlan(data, progress, { day, minutes: endless ? 10 : lessonNow === null ? S.set.minutes : 15,
+    newLimit: lessonNow === null ? left : Infinity, pauseScale: S.set.pause, lesson: lessonNow, mode: S.set.mode, gate: !!S.set.gate,
+    chain: endless, first, heard });
+  const names = [...new Set(p.segs.flatMap(s => s.parts).filter(x => typeof x === 'string'))];
+  const get = async n => { const r = await fetch(url(n)); if (!r.ok) throw Error(n); return new Uint8Array(await r.arrayBuffer()); };
+  const clips = new Map(await Promise.all(names.map(async n => [n, await get(n)])));
+  return { plan: p, blob: new Blob(assemble(p, clips, await get('silence')), { type: 'audio/mpeg' }) };
+}
+function load(b) {
+  if (blobUrl) URL.revokeObjectURL(blobUrl);
+  blobUrl = URL.createObjectURL(b.blob); plan = b.plan; cur = 0; lastT = 0; reps = 0; weak = false; upNext = null;
+  player.src = blobUrl;
+}
+// 묶음이 끝나기 전에 다음 묶음을 미리 만든다: 남은 부분을 다 들었다고 보고 계획한다
+function prepareNext() {
+  const ahead = structuredClone({ items: S.items, days: S.days });
+  for (const s of plan.segs.slice(cur)) if (s.item) { markDone(ahead, s.item.id, localDay()); heard.set(s.item.id, ++heardN); }
+  upNext = prepare(ahead, false); upNext.catch(() => {});
+}
 async function start(lesson = null) {
   if (loading) return;
   loading = true; preview = false; error = ''; finished = false; one.pause(); player.pause(); tab = 'listen'; render();
+  endless = !S.set.minutes; lessonNow = lesson; heard = new Map(); heardN = 0; idle = 0;
   try {
-    const next = buildPlan(data, S, { day: localDay(), minutes: lesson === null ? S.set.minutes : 15,
-      newLimit: lesson === null ? freshLeft() : Infinity, pauseScale: S.set.pause, lesson, mode: S.set.mode, gate: !!S.set.gate });
-    const names = [...new Set(next.segs.flatMap(s => s.parts).filter(p => typeof p === 'string'))];
-    const get = async n => { const r = await fetch(url(n)); if (!r.ok) throw Error(n); return new Uint8Array(await r.arrayBuffer()); };
-    const clips = new Map(await Promise.all(names.map(async n => [n, await get(n)])));
-    const blob = new Blob(assemble(next, clips, await get('silence')), { type: 'audio/mpeg' });
-    if (blobUrl) URL.revokeObjectURL(blobUrl);
-    blobUrl = URL.createObjectURL(blob);
-    plan = next; cur = 0; lastT = 0; reps = 0; weak = false; player.src = blobUrl; loading = false;
+    load(await prepare(S, true)); loading = false;
     render(); scrollTo(0, 0);
     await player.play();
   } catch (e) {
@@ -65,11 +82,28 @@ async function start(lesson = null) {
     render();
   }
 }
+async function finish() {
+  while (cur < plan.segs.length) done(cur++);
+  save();
+  if (!endless) { plan = null; finished = true; return render(); }
+  const ended = plan;
+  try {
+    if (!upNext) { cur = plan.segs.length; prepareNext(); }
+    const b = await upNext;
+    if (plan !== ended) return;              // 기다리는 사이 그만 듣기를 누름
+    load(b); showSeg(); await player.play();
+  } catch (e) {
+    if (plan === ended && e.name !== 'AbortError') { plan = null; error = '다음 소리를 준비하지 못했어요. 다시 시작해 주세요.'; }
+    render();
+  }
+}
 const segAt = t => { let i = plan.segs.findIndex(s => t < s.end); return i < 0 ? plan.segs.length - 1 : i; };
+const IDLE_STOP = 3;          // 문장 3개를 연달아 끝까지 누르지 않으면 잠든 것으로 보고 멈춘다
 let reps = 0, weak = false;   // 지금 문장을 반복한 횟수, 끝내 누르지 않았는지
 function done(i) {
   const s = plan.segs[i]; if (!s.item) return;
   markDone(S, s.item.id, localDay());
+  heard.set(s.item.id, ++heardN);
   if (weak) markWeak(S, s.item.id, localDay());
   weak = false; reps = 0;
 }
@@ -79,7 +113,7 @@ function press() {
   if (!plan || player.paused) return false;
   const to = pressAt(plan.segs[cur], player.currentTime, reps);
   if (to === null) return false;
-  reps = 0; seek(to); return true;
+  reps = 0; idle = 0; seek(to); return true;
 }
 
 function tick() {
@@ -88,25 +122,33 @@ function tick() {
   if (d > 0 && d < 5) today().sec += d;
   lastT = t;
   const w = waitAt(plan.segs[cur], t, reps);
-  if (w) { if (w.repeat) reps++; else { reps = 0; weak = true; } seek(w.to); return; }
+  if (w) { if (w.repeat) reps++; else { reps = 0; weak = true; idle++; } seek(w.to); if (idle >= IDLE_STOP) { idle = 0; player.pause(); } return; }
   const i = segAt(t);
   if (i > cur) { while (cur < i) done(cur++); save(); showSeg(); }
+  if (endless && !upNext && cur >= plan.segs.length - 4) prepareNext();
+  const min = $('#mins'); if (min) min.textContent = `계속 듣는 중 · 오늘 ${Math.floor(today().sec / 60)}분`;
   const bar = $('.bar i'); if (bar) bar.style.width = `${t / plan.total * 100}%`;
 }
 function jump(i) {
   cur = Math.max(0, Math.min(i, plan.segs.length - 1));
   reps = 0; weak = false; lastT = plan.segs[cur].start; player.currentTime = lastT + .01; showSeg();
 }
-function next() { if (!plan) return; done(cur); save(); jump(cur + 1); }
+function next() {
+  if (!plan) return;
+  idle = 0;
+  if (cur >= plan.segs.length - 1) { player.currentTime = player.duration; return; }   // 끝으로 보내 ended에서 마무리
+  done(cur); save(); jump(cur + 1);
+}
 function again() {
   if (!plan) return;
+  idle = 0;
   const s = plan.segs[cur]; if (s.item) { done(cur); markHard(S, s.item.id, localDay()); save(); }
   jump(cur); player.play();
 }
 const toggle = () => player.paused ? player.play() : player.pause();
 
 player.addEventListener('timeupdate', tick);
-player.addEventListener('ended', () => { while (cur < plan.segs.length) done(cur++); save(); plan = null; finished = true; render(); });
+player.addEventListener('ended', () => { if (plan) finish(); });
 for (const e of ['play', 'pause']) player.addEventListener(e, () => {
   if (plan && 'mediaSession' in navigator) navigator.mediaSession.playbackState = player.paused ? 'paused' : 'playing';
   save(); const b = $('#toggle'); if (b) b.textContent = player.paused ? '재생' : '일시정지';
@@ -164,7 +206,7 @@ const talk = s => (s.kind === 'dialog' ? `<p class="mute">상대: ${esc(s.item.q
 const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-set="${key}" data-v="${v}" aria-pressed="${S.set[key] === v}">${l}</button>`).join('')}</div>`;
 function listenView() {
   if (loading) return '<h1>소리를 준비하고 있어요</h1>';
-  if (plan) return `<div class="stage"><div id="now"></div><p id="turn"></p><div class="bar"><i></i></div></div>
+  if (plan) return `<div class="stage"><div id="now"></div><p id="turn"></p>${endless ? '<p class="mute" id="mins">계속 듣는 중</p>' : '<div class="bar"><i></i></div>'}</div>
     ${S.set.gate ? '<button id="said" class="main" disabled>말했어요</button><p></p>' : ''}
     <div class="controls"><button id="again">다시<small>어려워요</small></button><button id="toggle" class="${S.set.gate ? '' : 'main'}">${player.paused ? '재생' : '일시정지'}</button><button id="next">다음<small>알아요</small></button></div>
     ${error ? `<p class="msg bad">${error}</p>` : ''}
@@ -180,7 +222,8 @@ function listenView() {
     ${error ? `<p class="msg bad">${error}</p>` : ''}
     ${!left && known.length < data.items.length ? '<p></p><button id="more">오늘 새 표현 3개 더 배우기</button>' : ''}
     ${left ? '<p></p><button id="look">새 표현을 화면으로 먼저 보기</button>' : ''}
-    <h2>듣는 시간</h2>${seg('minutes', [[5, '5분'], [10, '10분'], [20, '20분'], [30, '30분']])}
+    <h2>듣는 시간</h2>${seg('minutes', [[10, '10분'], [20, '20분'], [30, '30분'], [0, '계속']])}
+    ${S.set.minutes ? '' : `<p class="mute">그만 듣기를 누를 때까지 이어져요.${S.set.gate ? ' 한동안 누르지 않으면 스스로 멈춰요.' : ' 자동으로 넘어가는 방법에서는 스스로 멈추지 않아요.'}</p>`}
     <h2>하루 새 표현</h2>${seg('fresh', [[3, '3개'], [5, '5개'], [8, '8개']])}
     <h2>넘어가는 방법</h2>${seg('gate', [[1, '말하고 누르기'], [0, '자동으로']])}
     <p class="mute">${S.set.gate ? '중국어를 두 번 따라 말하고 이어폰이나 화면을 누르면 넘어가요. 누르지 않으면 5번까지 다시 들려주고, 그래도 누르지 않으면 내일 복습에 넣어요.' : '누르지 않아도 계속 이어져요. 손을 쓰기 어려울 때 좋아요.'}</p>
@@ -259,7 +302,7 @@ function render() {
   if (!data) return;
   view.innerHTML = { listen: listenView, phrases: phrasesView, quiz: quizView }[tab]();
   document.querySelectorAll('nav button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  if (tab === 'listen' && plan) { showSeg(); $('.bar i').style.width = `${player.currentTime / plan.total * 100}%`; }
+  if (tab === 'listen' && plan) { showSeg(); if (!endless) $('.bar i').style.width = `${player.currentTime / plan.total * 100}%`; }
   offlineText();
 }
 document.addEventListener('click', e => {

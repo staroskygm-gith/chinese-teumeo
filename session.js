@@ -66,7 +66,7 @@ export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = '
 
 export const partSec = (p, dur) => typeof p === 'string' ? dur[p] : p.sil * FRAME_SEC;
 
-export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pauseScale = 1, lesson = null, mode = 'auto', gate = false }) {
+export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pauseScale = 1, lesson = null, mode = 'auto', gate = false, chain = false, first = true, heard = new Map() }) {
   // 안내 말도 충분히 익숙해지면 중국어로 바뀐다
   const zhGuide = mode === 'zh' || (mode === 'auto' && zhOnlyCount(progress) >= ZH_GUIDE_COUNT);
   const cues = zhGuide ? data.cuesZh : data.cues;
@@ -77,7 +77,7 @@ export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pau
   const known = items.filter(i => st(i.id));
   const due = known.filter(i => st(i.id).due <= day).sort((a, b) => st(a.id).due - st(b.id).due);
   const news = items.filter(i => !st(i.id)).slice(0, Math.max(0, newLimit));
-  const target = minutes * 60, segs = [], uses = new Map(), lastPos = new Map();
+  const target = minutes * 60, segs = [], lastPos = new Map();
   const pool = [...known]; let t = 0, pending = [], recalls = 0;
 
   const push = (kind, item, parts, help = 2) => {
@@ -94,13 +94,13 @@ export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pau
   const add = (kind, it) => {
     const help = kind === 'learn' ? (ko === 'none' ? 0 : 2) : helpFor(st(it.id)?.stage || 0, mode);
     push(kind, it, partsFor(kind, it, { ...ctx, help }), help);
-    uses.set(it.id, (uses.get(it.id) || 0) + 1); lastPos.set(it.id, segs.length);
+    lastPos.set(it.id, segs.length);
     if (kind !== 'learn') recalls++;
   };
   const review = it => add(kindFor(st(it.id)?.stage || 0, mode, recalls), it);
 
   if (!known.length && !news.length) return { segs, total: 0 };
-  push('cue', null, [cues.start, pause(.8)]);
+  push('cue', null, first ? [cues.start, pause(.8)] : [pause(.3)]);
   while (t < target) {
     const n = segs.length, last = segs[n - 1];
     const ready = pending.filter(p => p.at <= n && last.item !== p.item).sort((a, b) => a.at - b.at)[0];
@@ -112,15 +112,15 @@ export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pau
       continue;
     }
     if (due.length) { review(due.shift()); continue; }
-    // 남는 시간: 가장 오래전에 나온 표현을, 한 세션에 최대 5번까지
-    const filler = pool.filter(i => (uses.get(i.id) || 0) < 5 && (!lastPos.has(i.id) || segs.length - lastPos.get(i.id) >= 2))
-      .sort((a, b) => (lastPos.get(a.id) || 0) - (lastPos.get(b.id) || 0) || (st(a.id)?.last || 0) - (st(b.id)?.last || 0))[0];
+    // 남는 시간: 가장 오래전에 나온 표현을, 고른 시간이 찰 때까지
+    const filler = pool.filter(i => (!lastPos.has(i.id) || segs.length - lastPos.get(i.id) >= 2))
+      .sort((a, b) => (lastPos.get(a.id) || 0) - (lastPos.get(b.id) || 0) || (heard.get(a.id) || 0) - (heard.get(b.id) || 0) || (st(a.id)?.last || 0) - (st(b.id)?.last || 0))[0];
     if (filler) { review(filler); continue; }
     if (news.length) { const it = news.shift(); add('learn', it); pool.push(it); continue; }
     if (pending.length) { const p = pending.shift(); review(p.item); continue; }
     break;
   }
-  push('cue', null, [cues.end, pause(.5)]);
+  if (!chain) push('cue', null, [cues.end, pause(.5)]);   // 계속 듣기는 끝인사 없이 다음 묶음으로 이어진다
   return { segs, total: t };
 }
 
