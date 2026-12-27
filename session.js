@@ -35,6 +35,12 @@ export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = '
   const say = (clip, extra) => gate
     ? [clip, { ...pause(((clip === it.s ? dur[it.f] * 1.4 : dur[clip] * 1.2) * 2 + 1.6) * pauseScale), gate: true }, pause(GUARD), 'ok', pause(.3)]
     : [clip, turn(clip, extra)];
+  // 대화의 대답. gate면 상대 말부터 들려주고, 누를 때까지 상대 말과 대답을 함께 반복한다.
+  const reply = extra => {
+    if (!gate) return say(it.f, extra);
+    const [clip, gap, ...rest] = say(it.f, extra);
+    return [q.m, pause(.5), clip, { ...gap, back: 3 }, ...rest];
+  };
   // 떠올려 말하기. 먼저 말했으면 눌러서 바로 정답을 들을 수 있다.
   const ask = extra => ['chime', gate ? { ...turn(it.f, extra), skip: true } : turn(it.f, extra)];
   if (kind === 'learn') {
@@ -46,15 +52,15 @@ export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = '
       for (const c of it.chunks) p.push(c.c, pause(.4), ...(ko === 'full' ? [c.k, pause(.4)] : []), ...say(c.c, .8));
     }
     p.push(cues.whole, pause(.3), ...say(it.s, .8), ...say(it.f, .8));
-    p.push(cues.you, pause(.3), ko === 'full' ? it.k : q.m, pause(.15), ...ask(2), ...say(it.f, .6));
+    p.push(cues.you, pause(.3), ko === 'full' ? it.k : q.m, pause(.15), ...ask(2), ...(ko === 'full' ? say(it.f, .6) : reply(.6)));
     return p;
   }
   if (kind === 'dialog') {
     const p = [q.m, pause(.4)];
     if (help >= 1) p.push(q.k, pause(.5), q.m, pause(.3));
     if (help >= 2) p.push(it.k, pause(.15));
-    p.push(...ask(2.2), ...say(it.f, .8));
-    if (help === 0) p.push(q.m, pause(.3), it.f, pause(.9));
+    p.push(...ask(2.2), ...reply(.8));
+    if (help === 0 && !gate) p.push(q.m, pause(.3), it.f, pause(.9));
     return p;
   }
   if (kind === 'echo') return [it.m, turn(it.m, 1), ...say(it.f, 1)];
@@ -82,12 +88,12 @@ export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pau
 
   const push = (kind, item, parts, help = 2) => {
     const start = t;
-    const gates = [], skips = []; let from = t;
+    const gates = [], skips = [], starts = [];
     for (const p of parts) {
       const len = partSec(p, data.dur);
-      if (p.gate) gates.push({ from, start: t, end: t + len, ok: t + len + framesFor(GUARD) * FRAME_SEC, after: t + len + framesFor(GUARD) * FRAME_SEC + data.dur.ok });
+      if (p.gate) gates.push({ from: starts.at(-(p.back || 1)), start: t, end: t + len, ok: t + len + framesFor(GUARD) * FRAME_SEC, after: t + len + framesFor(GUARD) * FRAME_SEC + data.dur.ok });
       if (p.skip) skips.push({ start: t, end: t + len });
-      from = t; t += len;
+      starts.push(t); t += len;
     }
     segs.push({ kind, item, parts, start, end: t, help, gates, skips });
   };

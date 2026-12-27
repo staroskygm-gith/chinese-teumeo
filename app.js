@@ -210,7 +210,7 @@ function listenView() {
     ${S.set.gate ? '<button id="said" class="main" disabled>말했어요</button><p></p>' : ''}
     <div class="controls"><button id="again">다시<small>어려워요</small></button><button id="toggle" class="${S.set.gate ? '' : 'main'}">${player.paused ? '재생' : '일시정지'}</button><button id="next">다음<small>알아요</small></button></div>
     ${error ? `<p class="msg bad">${error}</p>` : ''}
-    <h2>이어폰 버튼</h2><p class="mute">${S.set.gate ? '<b>말할 틈에 한 번</b> 누르면 진행하고, 누르지 않으면 방금 들은 중국어를 다시 들려줘요. 다른 때 한 번 누르면 멈춰요.' : '한 번 누르면 재생하거나 멈춰요.'} 두 번 누르면 다음으로 넘어가고, 세 번 누르면 다시 듣고 내일 복습에 넣어요. 이어폰에 따라 다를 수 있어요.</p>
+    <h2>이어폰 버튼</h2><p class="mute">${S.set.gate ? '<b>말할 틈에 한 번</b> 누르면 진행하고, 누르지 않으면 방금 들은 중국어를 다시 들려줘요. 대화에서는 상대 말부터 다시 나와요. 다른 때 한 번 누르면 멈춰요.' : '한 번 누르면 재생하거나 멈춰요.'} 두 번 누르면 다음으로 넘어가고, 세 번 누르면 다시 듣고 내일 복습에 넣어요. 이어폰에 따라 다를 수 있어요.</p>
     <button id="stop">그만 듣기</button>`;
   if (preview) return previewView();
   const day = localDay(), known = Object.values(S.items), due = known.filter(i => i.due <= day).length;
