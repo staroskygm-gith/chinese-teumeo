@@ -123,7 +123,7 @@ const today = () => S.days[localDay()] ??= { sec: 0, fresh: 0 };
 const freshLeft = () => Math.max(0, S.set.fresh + extra - today().fresh);
 
 // 한 묶음의 계획과 오디오를 만든다. '계속'(minutes 0)은 10분 묶음을 끊임없이 잇는다.
-let endless = false, lessonNow = null, heard = new Map(), heardN = 0, upNext = null, idle = 0;
+let endless = false, lessonNow = null, heard = new Map(), heardN = 0, upNext = null;
 async function prepare(progress, first) {
   const day = localDay(), left = Math.max(0, S.set.fresh + extra - (progress.days[day]?.fresh || 0));
   const p = buildPlan(data, progress, { day, minutes: endless ? 10 : lessonNow === null ? S.set.minutes : 15,
@@ -148,7 +148,7 @@ function prepareNext() {
 async function start(lesson = null) {
   if (loading) return;
   loading = true; preview = false; exam = null; recReset(); error = ''; finished = false; one.pause(); player.pause(); tab = 'listen'; render();
-  endless = !S.set.minutes; lessonNow = lesson; heard = new Map(); heardN = 0; idle = 0;
+  endless = !S.set.minutes; lessonNow = lesson; heard = new Map(); heardN = 0;
   try {
     load(await prepare(S, true)); loading = false;
     render(); scrollTo(0, 0);
@@ -176,7 +176,6 @@ async function finish() {
   }
 }
 const segAt = t => { let i = plan.segs.findIndex(s => t < s.end); return i < 0 ? plan.segs.length - 1 : i; };
-const IDLE_STOP = 3;          // 문장 3개를 연달아 끝까지 누르지 않으면 잠든 것으로 보고 멈춘다
 let reps = 0, weak = false;   // 지금 문장을 반복한 횟수, 끝내 누르지 않았는지
 function done(i) {
   const s = plan.segs[i]; if (!s.item) return;
@@ -191,7 +190,7 @@ function press() {
   if (!plan || player.paused) return false;
   const to = pressAt(plan.segs[cur], player.currentTime, reps);
   if (to === null) return false;
-  reps = 0; idle = 0; seek(to); return true;
+  reps = 0; seek(to); return true;
 }
 
 function tick() {
@@ -200,7 +199,7 @@ function tick() {
   if (d > 0 && d < 5) today().sec += d;
   lastT = t;
   const w = waitAt(plan.segs[cur], t, reps);
-  if (w) { if (w.repeat) reps++; else { reps = 0; weak = true; idle++; } seek(w.to); if (idle >= IDLE_STOP) { idle = 0; player.pause(); } return; }
+  if (w) { if (w.repeat) reps++; else { reps = 0; weak = true; } seek(w.to); return; }
   const i = segAt(t);
   if (i > cur) { while (cur < i) done(cur++); save(); showSeg(); }
   if (endless && !upNext && cur >= plan.segs.length - 4) prepareNext();
@@ -213,13 +212,11 @@ function jump(i) {
 }
 function next() {
   if (!plan) return;
-  idle = 0;
   if (cur >= plan.segs.length - 1) { player.currentTime = player.duration; return; }   // 끝으로 보내 ended에서 마무리
   done(cur); save(); jump(cur + 1);
 }
 function again() {
   if (!plan) return;
-  idle = 0;
   const s = plan.segs[cur]; if (s.item) { done(cur); markHard(S, s.item.id, localDay()); save(); }
   jump(cur); player.play();
 }
@@ -302,7 +299,7 @@ function listenView() {
     ${left ? '<p></p><button id="look">새 표현을 화면으로 먼저 보기</button>' : ''}
     ${S.set.length === 'auto' ? levelCard() : ''}
     <h2>듣는 시간</h2>${seg('minutes', [[10, '10분'], [20, '20분'], [30, '30분'], [0, '계속']])}
-    ${S.set.minutes ? '' : `<p class="mute">그만 듣기를 누를 때까지 이어져요.${S.set.gate ? ' 한동안 누르지 않으면 스스로 멈춰요.' : ' 자동으로 넘어가는 방법에서는 스스로 멈추지 않아요.'}</p>`}
+    ${S.set.minutes ? '' : `<p class="mute">그만 듣기를 누를 때까지 이어져요. 누르지 않아도 멈추지 않아요.</p>`}
     <h2>문장 길이</h2>${seg('length', [['auto', '점점 길게'], [3, '짧게만'], [0, '모두']])}
     <p class="mute">지금은 <b>${levelText()}</b> 나와요. ${LENGTH[S.set.length]}${resting ? ` 쉬는 문장 ${resting}개.` : ''}</p>
     <h2>하루 새 표현</h2>${seg('fresh', [[3, '3개'], [5, '5개'], [8, '8개']])}
