@@ -376,7 +376,7 @@ function levelCard() {
     : v.test ? `이 레벨의 문장을 모두 다졌어요. ${TEST_SIZE}문제 중 ${TEST_PASS}개를 맞히면 다음 레벨이 열려요.`
     : v.check ? `문장 ${v.unit.length}개를 익혔어요. 화면을 보며 3분만 확인해요. 확인하면 다음 문장이 열려요.`
     : v.learned < v.unit.length ? `이번에 다질 문장 ${v.unit.length}개 중 ${v.learned}개를 배웠어요.`
-    : `이번 문장을 모두 배웠어요. ${left}개를 다음 복습에서 한 번 더 들으면 확인이 열려요.`;
+    : `이번 문장을 모두 배웠어요. 며칠 더 들으며 익히면 확인이 열려요. 아직 익히는 문장 ${left}개.`;
   const row = ([name, can], n) => `<p class="${n === v.level && !v.cleared ? '' : 'mute'}">${v.cleared || n < v.level ? '✅' : n === v.level ? '👉' : '🔒'} <b>레벨 ${n} · ${name}</b><br>${can}</p>`;
   return `<div class="card level"><b>레벨 ${v.level} · ${LEVEL[v.level][0]}</b><p class="mute">${LEVEL[v.level][1]}</p><div class="bar"><i style="width:${v.firm / v.total * 100}%"></i></div>
     <p class="mute">다진 문장 ${v.firm}/${v.total}</p><p>${text}</p>${v.test ? '<button class="main" data-exam-start="test">레벨 테스트 보기</button>' : v.check ? '<button class="main" data-exam-start="check">확인하기</button>' : ''}

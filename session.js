@@ -16,7 +16,7 @@ export function maxLevel(data, progress, length = 'auto') {
   return LEVELS.find(n => n > (progress.passed || 0)) ?? 99;   // 통과한 레벨의 다음
 }
 // 묶음: 지금 레벨에서 아직 다지지 못한(ok가 아닌) 문장 6개. 배운 것부터 채우므로 이미 배운 문장은 확인만 하면 된다.
-export const UNIT = 6, CHECK_STAGE = 2, REVISIT = 2;
+export const UNIT = 6, CHECK_STAGE = 3, REVISIT = 2;
 export function unitItems(data, progress) {
   const max = maxLevel(data, progress), st = i => progress.items[i.id];
   const rest = data.items.filter(i => levelOf(i) === max && !st(i)?.ok);
@@ -165,7 +165,8 @@ export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pau
   const news = newItems(data, progress, length, lesson).slice(0, Math.max(0, newLimit));
 
   const target = minutes * 60, segs = [], lastPos = new Map();
-  const pool = [...known]; let t = 0, pending = [], recalls = 0;
+  const pool = [...known]; let t = 0, pending = [], recalls = 0, fills = 0;
+  const unit = lesson === null && length === 'auto' ? new Set(unitItems(data, progress).map(i => i.id)) : new Set();
 
   const push = (kind, item, parts, help = 2) => {
     const start = t;
@@ -201,8 +202,9 @@ export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pau
       continue;
     }
     if (due.length) { review(due.shift()); continue; }
-    // 남는 시간: 가장 오래전에 나온 표현을, 고른 시간이 찰 때까지
-    const filler = pool.filter(i => i !== last.item)
+    // 남는 시간: 가장 오래전에 나온 표현을, 고른 시간이 찰 때까지. 둘 중 하나는 지금 다지는 문장(방금 나온 것은 빼고)
+    const focus = fills++ % 2 ? [] : pool.filter(i => unit.has(i.id) && segs.length - (lastPos.get(i.id) || -9) >= 4);
+    const filler = (focus.length ? focus : pool.filter(i => i !== last.item))
       .sort((a, b) => (lastPos.get(a.id) || 0) - (lastPos.get(b.id) || 0) || (heard.get(a.id) || 0) - (heard.get(b.id) || 0) || (st(a.id)?.last || 0) - (st(b.id)?.last || 0))[0];
     if (filler) { review(filler); continue; }
     if (news.length) { const it = news.shift(); add('learn', it); pool.push(it); continue; }
