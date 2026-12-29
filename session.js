@@ -50,13 +50,14 @@ export const activeItems = (data, progress, length = 'auto') => {
   return known.filter(i => levelOf(i) <= max);
 };
 
-// 한국어 도움은 표현마다 단계에 따라 줄어든다: 2 = 뜻까지, 1 = 상대 말의 뜻만, 0 = 중국어만
-export const ZH_STAGE = 4, ZH_GUIDE_COUNT = 30;
+// 한국어 도움은 표현마다 단계에 따라 천천히 줄어든다: 2 = 뜻을 먼저, 1 = 내 대답의 뜻은 떠올린 뒤에(2주쯤), 0 = 중국어 먼저, 뜻은 맨 끝에(한 달쯤)
+// 한국어가 아예 없는 것은 '중국어만' 모드(ko === 'none')뿐이다.
+export const ZH_STAGE = 6, ZH_GUIDE_COUNT = 30;
 export const zhOnlyCount = progress => Object.values(progress.items).filter(i => i.stage >= ZH_STAGE).length;
 export function helpFor(stage, mode) {
   if (mode === 'ko') return 2;
   if (mode === 'zh') return 0;
-  return stage >= ZH_STAGE ? 0 : stage === 3 ? 1 : 2;
+  return stage >= ZH_STAGE ? 0 : stage === ZH_STAGE - 1 ? 1 : 2;
 }
 export const GUARD = 1.2, MAX_REPEAT = 5;
 
@@ -78,11 +79,19 @@ export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = '
     ? [clip, { ...pause(((clip === it.s ? dur[it.f] * 1.4 : dur[clip] * 1.2) * 2 + 1.6) * pauseScale), gate: true }, pause(GUARD), 'ok', pause(.3)]
     : [clip, turn(clip, extra)];
   // 대화의 대답. gate면 상대 말부터 들려주고, 누를 때까지 상대 말과 대답을 함께 반복한다.
-  const reply = extra => {
-    if (!gate) return say(it.f, extra);
+  const reply = (extra, mean = false) => {
+    const k = mean ? [it.k, pause(.3)] : [];
+    if (!gate) return [...(help === 1 ? k : []), ...say(it.f, extra)];
     const [clip, gap, ...rest] = say(it.f, extra);
-    return [q.m, pause(.5), clip, { ...gap, back: 3 }, ...rest];
+    return [q.m, pause(.5), ...k, clip, { ...gap, back: 3 + k.length }, ...rest];
   };
+  // 반복할 때 뜻도 함께 들려준다
+  const sayKo = (clip, extra, mean = it.k) => {
+    if (!gate) return say(clip, extra);
+    const [c, gap, ...rest] = say(clip, extra);
+    return [mean, pause(.3), c, { ...gap, back: 3 }, ...rest];
+  };
+  const after = help === 0 && ko !== 'none' ? [it.k, pause(.7)] : [];   // 중국어로 먼저 해 본 뒤 뜻 확인
   // 떠올려 말하기. 먼저 말했으면 눌러서 바로 정답을 들을 수 있다.
   const ask = extra => ['chime', gate ? { ...turn(it.f, extra), skip: true } : turn(it.f, extra)];
   const model = easy ? it.s : it.f;   // 아직 낯선 긴 문장은 정답도 천천히
@@ -92,11 +101,15 @@ export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = '
     p.push(it.f, pause(.9), it.s, turn(it.s, .8));
     if (it.chunks.length) {
       p.push(cues.chunk, pause(.3));
-      for (const c of it.chunks) p.push(c.c, pause(.4), ...(ko === 'full' ? [c.k, pause(.4)] : []), ...(it.steps.length ? [c.c, pause(.6)] : say(c.c, .8)));
+      for (const c of it.chunks) {
+        p.push(c.c, pause(.4));
+        if (it.steps.length) p.push(...(ko === 'full' ? [c.k, pause(.4)] : []), c.c, pause(.6));
+        else p.push(...(ko === 'full' ? (gate ? sayKo(c.c, .8, c.k) : [c.k, pause(.4), ...say(c.c, .8)]) : say(c.c, .8)));
+      }
       for (const s of it.steps) p.push(...say(s.c, .8));
     }
-    p.push(cues.whole, pause(.3), ...say(it.s, .8), ...say(it.f, .8));
-    p.push(cues.you, pause(.3), ko === 'full' ? it.k : q.m, pause(.15), ...ask(2), ...(ko === 'full' ? say(it.f, .6) : reply(.6)));
+    p.push(cues.whole, pause(.3), ...(ko === 'full' ? sayKo : say)(it.s, .8), ...say(it.f, .8));
+    p.push(cues.you, pause(.3), ko === 'full' ? it.k : q.m, pause(.15), ...ask(2), ...(ko === 'full' ? sayKo(it.f, .6) : reply(.6)));
     return p;
   }
   if (kind === 'relearn') return partsFor('learn', it, { dur, cues, pauseScale, help, ko, gate, easy }).slice(2);   // '새로운 표현' 안내 빼고
@@ -104,14 +117,14 @@ export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = '
     const p = [q.m, pause(.4)];
     if (help >= 1) p.push(q.k, pause(.5), q.m, pause(.3));
     if (help >= 2) p.push(it.k, pause(.15));
-    p.push(...ask(2.2), ...reply(.8));
+    p.push(...ask(2.2), ...reply(.8, help >= 1), ...(after.length ? [q.k, pause(.4), ...after] : []));
     if (help === 0 && !gate) p.push(q.m, pause(.3), it.f, pause(.9));
     return p;
   }
-  if (kind === 'echo') return [it.m, turn(it.m, 1), ...say(it.f, 1)];
+  if (kind === 'echo') return [it.m, turn(it.m, 1), ...say(it.f, 1), ...after];
   if (kind === 'listen')
-    return [it.m, turn(it.m, 1.6), it.k, pause(.5), ...say(it.f, .8)];
-  if (gate) return [it.k, pause(.15), ...ask(2), it.m, pause(.5), ...say(model, .7)];
+    return [it.m, turn(it.m, 1.6), ...(gate ? sayKo(it.f, .8) : [it.k, pause(.5), ...say(it.f, .8)])];
+  if (gate) return [it.k, pause(.15), ...ask(2), it.m, pause(.5), ...sayKo(model, .7)];
   return [it.k, pause(.15), ...ask(2), ...say(model, .7), it.m, turn(it.m, .4)];
 }
 

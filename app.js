@@ -319,7 +319,7 @@ const KIND = { learn: '새 표현', relearn: '다시 익히기', recall: '떠올
 function showMeta() {
   const s = plan?.segs[cur]; if (!s || !('mediaSession' in navigator)) return;
   navigator.mediaSession.metadata = new MediaMetadata({
-    title: holding ? '잠시 멈춤' : !s.item ? '중국어' : s.help ? s.item.ko : '중국어로만 듣고 말하기', artist: holding ? '한 번 누르면 이어져요' : KIND[s.kind], album: '중국어', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
+    title: holding ? '잠시 멈춤' : !s.item ? '중국어' : s.help ? s.item.ko : '중국어 먼저 듣고 말하기', artist: holding ? '한 번 누르면 이어져요' : KIND[s.kind], album: '중국어', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
 }
 function showSeg() {
   const s = plan?.segs[cur]; if (!s) return;
@@ -345,7 +345,7 @@ function listenView() {
   const left = Math.min(freshLeft(), fresh);
   return `<h1>${finished ? '잘하셨어요. 한 번 더 들을까요?' : '귀로 듣고, 입으로 말해요'}</h1>
     <p class="mute">한국어를 듣고 종소리가 나면 중국어로 말해 보세요. 곧 정답이 나와요. 화면은 꺼도 돼요.</p>
-    <div class="stats"><div><b>${Math.floor(today().sec / 60)}분</b><span class="mute">오늘 들은 시간</span></div><div><b>${due}</b><span class="mute">복습할 표현</span></div><div><b>${known.length}/${data.items.length}</b><span class="mute">배운 표현</span></div><div><b>${zhOnlyCount(S)}</b><span class="mute">중국어로만</span></div></div>
+    <div class="stats"><div><b>${Math.floor(today().sec / 60)}분</b><span class="mute">오늘 들은 시간</span></div><div><b>${due}</b><span class="mute">복습할 표현</span></div><div><b>${known.length}/${data.items.length}</b><span class="mute">배운 표현</span></div><div><b>${zhOnlyCount(S)}</b><span class="mute">중국어 먼저</span></div></div>
     <button class="main" id="start">${left ? `새 표현 ${left}개와 함께 시작` : '복습 시작'}</button>
     ${error ? `<p class="msg bad">${error}</p>` : ''}
     ${!left && fresh ? '<p></p><button id="more">오늘 새 표현 3개 더 배우기</button>' : ''}
@@ -363,7 +363,7 @@ function listenView() {
     <p class="mute">${MODE[S.set.mode]}</p>
     <p class="mute" id="offline"></p>`;
 }
-const MODE = { auto: '일주일쯤 복습해 익숙해진 표현부터 한국어가 사라지고 중국어 대화로 바뀌어요. 어려워서 다시 들으면 한국어가 돌아와요.',
+const MODE = { auto: '한 달쯤 복습해 익숙해진 표현부터 중국어를 먼저 듣고, 뜻은 맨 끝에 한국어로 확인해요. 어려워서 다시 들으면 한국어를 먼저 들려줘요.',
   ko: '모든 연습에서 한국어 뜻을 들려줘요.', zh: '한국어가 전혀 나오지 않아요. 새 표현은 화면으로 뜻을 먼저 보고 들으세요.' };
 const upcoming = () => newItems(data, S, S.set.length).slice(0, freshLeft());
 const LENGTH = { auto: '충분히 익히고 테스트를 통과하면 조금씩 길어져요. 먼저 배운 긴 문장은 그 길이가 될 때까지 쉬어요.', 3: '세 글자 이하만 나와요.', 0: '길이에 상관없이 과 순서대로 나와요.' };
