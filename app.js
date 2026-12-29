@@ -418,6 +418,8 @@ function answerPic(id) {
   }
   playClip(data.items.find(i => i.id === id).f);
 }
+// 화면 아래(메뉴 바로 위)에 늘 붙어 있는 진행 버튼. 답을 고르기 전에는 흐리게 보인다
+const dock = (id, label, on) => `<div class="dock"><button class="main" id="${id}" ${on ? '' : 'disabled'}>${label}</button></div>`;
 function picView() {
   if (!pq) return `<p class="mute">중국어를 듣고 맞는 그림을 고르세요. 한 번에 ${ROUND}문제예요.</p>
     ${activeItems(data, S, S.set.length).length < QUIZ_MIN ? '<p class="mute">아직 배운 표현이 적어서 앞 과의 표현도 함께 나와요.</p>' : ''}<button class="main" id="picStart">시작하기</button>`;
@@ -426,8 +428,8 @@ function picView() {
   return `<p class="mute">${pq.n} / ${ROUND}</p><div class="btns two"><button class="main" id="picHear">🔊 다시 듣기</button><button id="picSlow">천천히</button></div>
     <p class="msg ${ok ? 'good' : 'bad'}" role="status">${!pq.pick ? '' : ok ? '맞아요!' : '초록색 테두리가 정답이에요. 눌러서 비교해 보세요.'}</p>
     <div class="quiz">${pq.choices.map((c, n) => `<button data-pic="${c.id}" aria-label="그림 ${n + 1}${pq.pick ? ': ' + esc(c.ko) : ''}" class="${!pq.pick ? '' : c.id === pq.answer.id ? 'right' : c.id === pq.pick ? 'wrong' : ''}">${scene(c)}</button>`).join('')}</div>
-    ${pq.pick ? `<div class="card" id="picTone">${contour(pq.answer.tones, S.set.letters ? pq.answer.py : pq.answer.hint)}<div id="picKo"><button id="picMean">뜻 보기</button></div></div>
-    <button class="main" id="picNext">${pq.n < ROUND ? '다음 문제' : '결과 보기'}</button>` : ''}`;
+    ${pq.pick ? `<div class="card" id="picTone">${contour(pq.answer.tones, S.set.letters ? pq.answer.py : pq.answer.hint)}<div id="picKo"><button id="picMean">뜻 보기</button></div></div>` : ''}
+    ${dock('picNext', pq.n < ROUND ? '다음 문제' : '결과 보기', pq.pick)}`;
 }
 /* ---------- 단계 테스트 ---------- */
 let exam = null;
@@ -440,7 +442,7 @@ function examView() {
   if (q.type === 'listen') return `${head}<p>듣고 맞는 그림을 고르세요.</p><button class="main" id="examHear">🔊 다시 듣기</button>
     <p class="msg ${e.pick === q.item.id ? 'good' : 'bad'}" role="status">${!e.pick ? '' : e.pick === q.item.id ? '맞아요!' : '초록색 테두리가 정답이에요.'}</p>
     <div class="quiz">${q.choices.map((c, n) => `<button data-exam="${c.id}" aria-label="그림 ${n + 1}" class="${!e.pick ? '' : c.id === q.item.id ? 'right' : c.id === e.pick ? 'wrong' : ''}">${scene(c)}</button>`).join('')}</div>
-    ${e.pick ? `<p></p><button class="main" id="examNext">${go}</button>` : ''}`;
+    ${dock('examNext', go, e.pick)}`;
   return `${head}<p>중국어로 소리 내어 말한 다음 정답을 들으세요.</p><div class="card" id="examCard">${scene(q.item)}<div class="ko">${esc(q.item.ko)}</div>${e.shown ? contour(q.item.tones, S.set.letters ? q.item.py : q.item.hint) : ''}</div>
     <div class="rec" data-rec="${q.item.id}">${recHtml(q.item)}</div>
     ${e.shown ? '<p>내가 한 말과 같았나요?</p><div class="btns two"><button class="main" id="examYes">맞게 말했어요</button><button id="examNo">아직 어려워요</button></div><button id="examHear">🔊 다시 듣기</button>' : '<button class="main" id="examShow">말했어요, 정답 듣기</button>'}`;
@@ -464,7 +466,7 @@ function tonesView() {
     <button class="main" id="hear">소리 듣기</button>
     <p class="msg ${q.pick === q.t ? 'good' : 'bad'}">${!q.pick ? '' : q.pick === q.t ? '맞아요!' : `정답은 ‘${NAMES[q.t]}’예요. 눌러서 비교해 보세요.`}</p>
     <div class="quiz">${[1, 2, 3, 4].map(t => `<button data-pick="${t}">${contour([t]).replace('viewBox="0 0 240 68"', 'viewBox="90 0 60 68"')}${NAMES[t]}</button>`).join('')}</div>
-    <p></p>${q.pick ? '<button class="main" id="nextq">다음 문제</button>' : ''}<p class="mute">${score[1] ? `${score[1]}문제 중 ${score[0]}개 맞혔어요` : ''}</p>`;
+    <p class="mute">${score[1] ? `${score[1]}문제 중 ${score[0]}개 맞혔어요` : ''}</p>${dock('nextq', '다음 문제', q.pick)}`;
 }
 
 function render() {

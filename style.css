@@ -87,3 +87,6 @@ summary::-webkit-details-marker{display:none}
 .curves line{stroke:var(--line);stroke-dasharray:3 4}.curves text{fill:currentColor;font-size:14px;text-anchor:middle}
 .legend i{display:inline-block;width:20px;height:9px;border-radius:5px;margin:0 6px 1px 0}.legend .a{background:var(--mute);opacity:.6}.legend .b{background:var(--mari);height:4px;margin-left:14px;margin-bottom:3px}
 .live{animation:pulse 1.5s ease-in-out infinite}@keyframes livep{50%{opacity:.75}}.live{animation-name:livep}@media(prefers-reduced-motion:reduce){.live{animation:none}}
+
+.dock{position:sticky;bottom:calc(61px + env(safe-area-inset-bottom));z-index:1;background:var(--bg);margin:12px -18px 0;padding:10px 18px}nav{z-index:2}
+main:has(.dock){padding-bottom:calc(61px + env(safe-area-inset-bottom))}
