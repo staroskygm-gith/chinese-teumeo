@@ -67,7 +67,7 @@ function recHtml(i) {
     <div class="btns"><button data-recplay="both">번갈아 듣기</button>${play}${btn('다시 말하기')}</div>`;
 }
 async function recGo(id) {
-  recReset(); player.pause(); one.pause();
+  recReset(); player.pause(); unhold(); one.pause();
   const me = rec = { id, phase: 'busy' }, item = data.items.find(i => i.id === id);
   const fail = msg => { if (rec !== me) return; me.phase = 'err'; me.msg = msg; recShow(); };
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return fail('이 브라우저에서는 녹음할 수 없어요. 크롬에서 열어 주세요.');
@@ -122,6 +122,51 @@ let plan = null, cur = 0, lastT = 0, blobUrl = null, loading = false, error = ''
 const today = () => S.days[localDay()] ??= { sec: 0, fresh: 0 };
 const freshLeft = () => Math.max(0, S.set.fresh + extra - today().fresh);
 
+// 듣던 자리 기억: 안드로이드가 쉬는 앱을 정리해도 다시 열면 멈춘 문장부터 이어진다 (그날 안에서만)
+const PLAN = 'teumeo.plan', AT = 'teumeo.at';
+const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const savePlan = () => { put(PLAN, { day: localDay(), endless, lessonNow, heard: [...heard], heardN, total: plan.total, segs: plan.segs.map(x => ({ ...x, item: x.item?.id || null })) }); saveAt(); };
+const saveAt = () => { if (plan) put(AT, cur); };
+const forget = () => { localStorage.removeItem(PLAN); localStorage.removeItem(AT); };
+async function restore() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PLAN)), at = JSON.parse(localStorage.getItem(AT)) || 0;
+    if (!p || p.day !== localDay() || !p.segs[at]) return forget();
+    const segs = p.segs.map(x => ({ ...x, item: x.item && data.items.find(i => i.id === x.item) }));
+    if (segs.some(x => x.item === undefined)) return forget();
+    loading = true; render();
+    const b = await audioFor({ segs, total: p.total });
+    ({ endless, lessonNow, heardN } = p); heard = new Map(p.heard);
+    load(b); jump(at); resumed = true;
+  } catch { plan = null; forget(); }
+  loading = false;
+}
+
+// 멈춘 동안에도 앱이 살아 있도록 들리지 않을 만큼 작은 소리를 튼다. 완전한 무음은 '소리 없음'으로 보고 앱을 재울 수 있다.
+const HOLD_MIN = 60, hold = new Audio(); hold.loop = true;
+let holding = false, holdTimer = 0, resumed = false;
+function holdUrl() {
+  const rate = 8000, n = rate * 10, v = new DataView(new ArrayBuffer(44 + n * 2));
+  [[0, 'RIFF'], [8, 'WAVEfmt '], [36, 'data']].forEach(([o, t]) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0))));
+  v.setUint32(4, 36 + n * 2, true); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round(40 * Math.sin(2 * Math.PI * 60 * i / rate)), true);   // 60Hz, 약 -61dB
+  return URL.createObjectURL(new Blob([v], { type: 'audio/wav' }));
+}
+function rest() {                      // 사용자가 직접 멈췄을 때만. 전화 등으로 멈추면 소리를 양보한다
+  holding = true; player.pause();
+  if (!hold.src) hold.src = holdUrl();
+  hold.play().catch(unhold);
+  clearTimeout(holdTimer); holdTimer = setTimeout(unhold, HOLD_MIN * 60e3);
+  mediaState();
+}
+function unhold() { clearTimeout(holdTimer); holding = false; hold.pause(); mediaState(); }
+function mediaState() {
+  if (!plan || !('mediaSession' in navigator)) return;
+  navigator.mediaSession.playbackState = player.paused && !holding ? 'paused' : 'playing';
+  showMeta();
+}
+
 // 한 묶음의 계획과 오디오를 만든다. '계속'(minutes 0)은 10분 묶음을 끊임없이 잇는다.
 let endless = false, lessonNow = null, heard = new Map(), heardN = 0, upNext = null;
 async function prepare(progress, first) {
@@ -129,6 +174,9 @@ async function prepare(progress, first) {
   const p = buildPlan(data, progress, { day, minutes: endless ? 10 : lessonNow === null ? S.set.minutes : 15,
     newLimit: lessonNow === null ? left : Infinity, pauseScale: S.set.pause, lesson: lessonNow, mode: S.set.mode, gate: !!S.set.gate,
     length: S.set.length, chain: endless, first, heard });
+  return audioFor(p);
+}
+async function audioFor(p) {
   const names = [...new Set(p.segs.flatMap(s => s.parts).filter(x => typeof x === 'string'))];
   const get = async n => { const r = await fetch(url(n)); if (!r.ok) throw Error(n); return new Uint8Array(await r.arrayBuffer()); };
   const clips = new Map(await Promise.all(names.map(async n => [n, await get(n)])));
@@ -137,7 +185,7 @@ async function prepare(progress, first) {
 function load(b) {
   if (blobUrl) URL.revokeObjectURL(blobUrl);
   blobUrl = URL.createObjectURL(b.blob); plan = b.plan; cur = 0; lastT = 0; reps = 0; weak = false; upNext = null;
-  player.src = blobUrl;
+  player.src = blobUrl; savePlan();
 }
 // 묶음이 끝나기 전에 다음 묶음을 미리 만든다: 남은 부분을 다 들었다고 보고 계획한다
 function prepareNext() {
@@ -147,7 +195,7 @@ function prepareNext() {
 }
 async function start(lesson = null) {
   if (loading) return;
-  loading = true; preview = false; exam = null; recReset(); error = ''; finished = false; one.pause(); player.pause(); tab = 'listen'; render();
+  loading = true; preview = false; exam = null; recReset(); error = ''; finished = false; resumed = false; one.pause(); player.pause(); unhold(); tab = 'listen'; render();
   endless = !S.set.minutes; lessonNow = lesson; heard = new Map(); heardN = 0;
   try {
     load(await prepare(S, true)); loading = false;
@@ -163,7 +211,7 @@ async function start(lesson = null) {
 async function finish() {
   while (cur < plan.segs.length) done(cur++);
   save();
-  if (!endless) { plan = null; finished = true; return render(); }
+  if (!endless) { plan = null; forget(); finished = true; return render(); }
   const ended = plan;
   try {
     if (!upNext) { cur = plan.segs.length; prepareNext(); }
@@ -201,14 +249,14 @@ function tick() {
   const w = waitAt(plan.segs[cur], t, reps);
   if (w) { if (w.repeat) reps++; else { reps = 0; weak = true; } seek(w.to); return; }
   const i = segAt(t);
-  if (i > cur) { while (cur < i) done(cur++); save(); showSeg(); }
+  if (i > cur) { while (cur < i) done(cur++); save(); saveAt(); showSeg(); }
   if (endless && !upNext && cur >= plan.segs.length - 4) prepareNext();
   const min = $('#mins'); if (min) min.textContent = `계속 듣는 중 · 오늘 ${Math.floor(today().sec / 60)}분`;
   const bar = $('.bar i'); if (bar) bar.style.width = `${t / plan.total * 100}%`;
 }
 function jump(i) {
   cur = Math.max(0, Math.min(i, plan.segs.length - 1));
-  reps = 0; weak = false; lastT = plan.segs[cur].start; player.currentTime = lastT + .01; showSeg();
+  reps = 0; weak = false; lastT = plan.segs[cur].start; player.currentTime = lastT + .01; saveAt(); showSeg();
 }
 function next() {
   if (!plan) return;
@@ -220,16 +268,17 @@ function again() {
   const s = plan.segs[cur]; if (s.item) { done(cur); markHard(S, s.item.id, localDay()); save(); }
   jump(cur); player.play();
 }
-const toggle = () => player.paused ? player.play() : player.pause();
+const toggle = () => player.paused ? player.play() : rest();
 
 player.addEventListener('timeupdate', tick);
 player.addEventListener('ended', () => { if (plan) finish(); });
 for (const e of ['play', 'pause']) player.addEventListener(e, () => {
-  if (plan && 'mediaSession' in navigator) navigator.mediaSession.playbackState = player.paused ? 'paused' : 'playing';
-  save(); const b = $('#toggle'); if (b) b.textContent = player.paused ? '재생' : '일시정지';
+  if (!player.paused) { resumed = false; $('#resumed')?.remove(); unhold(); } else mediaState();
+  save(); const b = $('#toggle'); if (b) { b.textContent = player.paused ? '재생' : '일시정지'; b.classList.toggle('main', player.paused || !S.set.gate); }
+  const said = $('#said'); if (said && player.paused) said.disabled = true;
 });
 if ('mediaSession' in navigator) for (const [a, f] of Object.entries({
-  play: () => press() || player.play(), pause: () => press() || player.pause(), nexttrack: () => press() || next(), previoustrack: again }))
+  play: () => press() || player.play(), pause: () => press() || toggle(), nexttrack: () => press() || (player.paused ? player.play() : next()), previoustrack: again }))
   navigator.mediaSession.setActionHandler(a, f);
 
 /* ---------- 소리에 맞춘 움직임 (화면이 켜져 있을 때만) ---------- */
@@ -267,10 +316,14 @@ for (const a of [one, player]) a.addEventListener('play', () => { raf ||= reques
 for (const e of ['ended', 'pause']) one.addEventListener(e, () => drawTone(toneSvg, null));
 
 const KIND = { learn: '새 표현', relearn: '다시 익히기', recall: '떠올려 말하기', listen: '듣고 뜻 맞히기', dialog: '대화하기', echo: '따라 말하기', cue: '준비' };
+function showMeta() {
+  const s = plan?.segs[cur]; if (!s || !('mediaSession' in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: holding ? '잠시 멈춤' : !s.item ? '중국어' : s.help ? s.item.ko : '중국어로만 듣고 말하기', artist: holding ? '한 번 누르면 이어져요' : KIND[s.kind], album: '중국어', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
+}
 function showSeg() {
   const s = plan?.segs[cur]; if (!s) return;
-  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({
-    title: !s.item ? '중국어' : s.help ? s.item.ko : '중국어로만 듣고 말하기', artist: KIND[s.kind], album: '중국어', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] });
+  showMeta();
   const el = $('#now'); if (!el) return;
   el.innerHTML = `<p class="mute">${KIND[s.kind]}</p>${s.item ? scene(s.item) : ''}<div class="ko">${s.item && !s.help ? '<button id="reveal">뜻 보기</button>' : s.item ? talk(s) : '이어폰을 끼고 편하게 들으세요'}</div>${s.item ? contour(s.item.tones, S.set.letters ? s.item.py : s.item.hint) : ''}`;
 }
@@ -283,7 +336,7 @@ function listenView() {
   if (loading) return '<h1>소리를 준비하고 있어요</h1>';
   if (plan) return `<div class="stage"><div id="now"></div><p id="turn"></p>${endless ? '<p class="mute" id="mins">계속 듣는 중</p>' : '<div class="bar"><i></i></div>'}</div>
     ${S.set.gate ? '<button id="said" class="main" disabled>말했어요</button><p></p>' : ''}
-    <div class="controls"><button id="again">다시<small>어려워요</small></button><button id="toggle" class="${S.set.gate ? '' : 'main'}">${player.paused ? '재생' : '일시정지'}</button><button id="next">다음<small>알아요</small></button></div>
+    ${resumed ? '<p class="msg" id="resumed">듣던 문장부터 이어져요. 재생을 누르세요.</p>' : ''}<div class="controls"><button id="again">다시<small>어려워요</small></button><button id="toggle" class="${S.set.gate && !player.paused ? '' : 'main'}">${player.paused ? '재생' : '일시정지'}</button><button id="next">다음<small>알아요</small></button></div>
     ${error ? `<p class="msg bad">${error}</p>` : ''}
     <h2>이어폰 버튼</h2><p class="mute">${S.set.gate ? '<b>말할 틈에 한 번</b> 누르면 진행하고, 누르지 않으면 방금 들은 중국어를 다시 들려줘요. 대화에서는 상대 말부터 다시 나와요. 다른 때 한 번 누르면 멈춰요.' : '한 번 누르면 재생하거나 멈춰요.'} 두 번 누르면 다음으로 넘어가고, 세 번 누르면 다시 듣고 내일 복습에 넣어요. 이어폰에 따라 다를 수 있어요.</p>
     <button id="stop">그만 듣기</button>`;
@@ -444,7 +497,7 @@ document.addEventListener('click', e => {
   }
   else ({ start: () => start(), more: () => { extra += 3; start(); }, toggle, next, again, said: press,
     look: () => { preview = true; render(); scrollTo(0, 0); }, back: () => { preview = false; render(); },
-    examStart: () => { player.pause(); exam = { qs: makeTest(data, S), n: 0, wrong: [], pick: null, shown: false }; tab = 'quiz'; render(); scrollTo(0, 0); examPlay(); },
+    examStart: () => { player.pause(); unhold(); exam = { qs: makeTest(data, S), n: 0, wrong: [], pick: null, shown: false }; tab = 'quiz'; render(); scrollTo(0, 0); examPlay(); },
     examHear: examPlay, examNext: examMove, examYes: examMove, examShow: () => { exam.shown = true; render(); examPlay(); },
     examNo: () => { exam.wrong.push(exam.qs[exam.n].item.id); examMove(); }, examEnd: () => { exam = null; tab = 'listen'; render(); scrollTo(0, 0); },
     picStart: () => { newRound(); render(); playClip(pq.answer[pq.voice]); },
@@ -452,7 +505,7 @@ document.addEventListener('click', e => {
     picNext: () => { nextPic(); render(); scrollTo(0, 0); if (!pq.over) playClip(pq.answer[pq.voice]); },
     picMean: () => { $('#picKo').textContent = pq.answer.ko; },
     reveal: () => { b.parentElement.innerHTML = talk(plan.segs[cur]); },
-    stop: () => { player.pause(); plan = null; render(); },
+    stop: () => { player.pause(); unhold(); plan = null; forget(); render(); },
     hear: () => playClip(data.tones[q.k][q.t - 1]), nextq: () => { newQ(); render(); playClip(data.tones[q.k][q.t - 1]); } })[b.id]?.();
 });
 view.addEventListener('toggle', e => { if (e.target.open) openLesson = +e.target.dataset.l; }, true);
@@ -476,5 +529,5 @@ async function saveOffline() {
   } catch { off = '오프라인 저장을 마치지 못했어요. 다음에 열 때 이어서 저장할게요.'; }
   offlineText();
 }
-try { const r = await fetch('data/lessons.json', { cache: 'no-cache' }); if (!r.ok) throw 0; data = await r.json(); render(); saveOffline(); }
+try { const r = await fetch('data/lessons.json', { cache: 'no-cache' }); if (!r.ok) throw 0; data = await r.json(); await restore(); render(); saveOffline(); }
 catch { view.innerHTML = '<h1>내용을 불러오지 못했어요</h1><p>인터넷 연결을 확인하고 새로고침해 주세요.</p>'; }
