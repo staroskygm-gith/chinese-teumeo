@@ -1,4 +1,4 @@
-import { levelStatus, makeTest, gradeTest, TEST_SIZE, TEST_PASS, newItems, activeItems, maxLevel, pressAt, waitAt, zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
+import { levelStatus, makeTest, gradeTest, makeCheck, gradeCheck, TEST_SIZE, TEST_PASS, newItems, activeItems, maxLevel, pressAt, waitAt, zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
 import { track, compare } from './pitch.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -6,7 +6,8 @@ const view = $('#view');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const KEY = 'teumeo.v1';
 const S = Object.assign({ items: {}, days: {}, set: {} }, JSON.parse(localStorage.getItem(KEY) || '{}'));
-S.set = Object.assign({ minutes: 10, fresh: 5, pause: 1, letters: false, mode: 'auto', gate: 1, length: 'auto' }, S.set);
+S.set = Object.assign({ minutes: 10, fresh: 3, pause: 1, letters: false, mode: 'auto', gate: 1, length: 'auto' }, S.set);
+if (!S.set.pace) { S.set.pace = 1; S.set.fresh = 3; }   // 천천히 다지는 방식으로 바꾸며 한 번만 조정
 if (![0, 10, 20, 30].includes(S.set.minutes)) S.set.minutes = 10;
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 const url = n => `audio/${n}.mp3`;
@@ -348,14 +349,14 @@ function listenView() {
     <div class="stats"><div><b>${Math.floor(today().sec / 60)}분</b><span class="mute">오늘 들은 시간</span></div><div><b>${due}</b><span class="mute">복습할 표현</span></div><div><b>${known.length}/${data.items.length}</b><span class="mute">배운 표현</span></div><div><b>${zhOnlyCount(S)}</b><span class="mute">중국어 먼저</span></div></div>
     <button class="main" id="start">${left ? `새 표현 ${left}개와 함께 시작` : '복습 시작'}</button>
     ${error ? `<p class="msg bad">${error}</p>` : ''}
-    ${!left && fresh ? '<p></p><button id="more">오늘 새 표현 3개 더 배우기</button>' : ''}
+    ${!left && fresh ? `<p></p><button id="more">오늘 새 표현 ${Math.min(3, fresh)}개 더 배우기</button>` : ''}
     ${left ? '<p></p><button id="look">새 표현을 화면으로 먼저 보기</button>' : ''}
     ${S.set.length === 'auto' ? levelCard() : ''}
     <h2>듣는 시간</h2>${seg('minutes', [[10, '10분'], [20, '20분'], [30, '30분'], [0, '계속']])}
     ${S.set.minutes ? '' : `<p class="mute">그만 듣기를 누를 때까지 이어져요. 누르지 않아도 멈추지 않아요.</p>`}
-    <h2>문장 길이</h2>${seg('length', [['auto', '점점 길게'], [3, '짧게만'], [0, '모두']])}
-    <p class="mute">지금은 <b>${levelText()}</b> 나와요. ${LENGTH[S.set.length]}${resting ? ` 쉬는 문장 ${resting}개.` : ''}</p>
-    <h2>하루 새 표현</h2>${seg('fresh', [[3, '3개'], [5, '5개'], [8, '8개']])}
+    <h2>문장 길이</h2>${seg('length', [['auto', '레벨대로'], [3, '짧게만'], [0, '모두']])}
+    <p class="mute">새 표현은 <b>${levelText()}</b> 나와요. ${LENGTH[S.set.length]}${resting ? ` 쉬는 문장 ${resting}개.` : ''}</p>
+    <h2>하루 새 표현</h2>${seg('fresh', [[2, '2개'], [3, '3개'], [5, '5개']])}
     <h2>넘어가는 방법</h2>${seg('gate', [[1, '말하고 누르기'], [0, '자동으로']])}
     <p class="mute">${S.set.gate ? '중국어를 두 번 따라 말하고 이어폰이나 화면을 누르면 넘어가요. 누르지 않으면 5번까지 다시 들려주고, 그래도 누르지 않으면 내일 복습에 넣어요.' : '누르지 않아도 계속 이어져요. 손을 쓰기 어려울 때 좋아요.'}</p>
     <h2>말할 시간</h2>${seg('pause', [[.75, '짧게'], [1, '보통'], [1.5, '길게']])}
@@ -366,19 +367,22 @@ function listenView() {
 const MODE = { auto: '한 달쯤 복습해 익숙해진 표현부터 중국어를 먼저 듣고, 뜻은 맨 끝에 한국어로 확인해요. 어려워서 다시 들으면 한국어를 먼저 들려줘요.',
   ko: '모든 연습에서 한국어 뜻을 들려줘요.', zh: '한국어가 전혀 나오지 않아요. 새 표현은 화면으로 뜻을 먼저 보고 들으세요.' };
 const upcoming = () => newItems(data, S, S.set.length).slice(0, freshLeft());
-const LENGTH = { auto: '충분히 익히고 테스트를 통과하면 조금씩 길어져요. 먼저 배운 긴 문장은 그 길이가 될 때까지 쉬어요.', 3: '세 글자 이하만 나와요.', 0: '길이에 상관없이 과 순서대로 나와요.' };
+const LENGTH = { auto: '여섯 문장씩 배우고 확인하며 천천히 길어져요. 먼저 배운 긴 문장은 그 레벨이 될 때까지 쉬어요.', 3: '세 글자 이하만 확인 없이 이어서 나와요.', 0: '길이에 상관없이 과 순서대로 나와요.' };
+const LEVEL = [['첫소리', '한두 글자로 인사하고 네, 아니요를 말해요'], ['첫마디', '세 글자로 부탁하고 묻고 값을 알아들어요'],
+  ['여행 회화', '네다섯 글자로 주문하고 길을 묻고 택시를 타요'], ['짧은 대화', '여섯 글자 이상으로 내 소개와 약속을 말해요']];
 function levelCard() {
-  const v = levelStatus(data, S, localDay());
-  if (v.cleared) return '<div class="card level"><b>모든 단계를 통과했어요</b></div>';
-  const name = v.max > 5 ? '6글자 이상' : v.max === 3 ? '3글자까지' : `${v.max}글자`;
-  const text = v.wait ? '오늘은 틀린 문장을 복습하고, 내일 다시 도전하세요.'
-    : v.open ? `충분히 익혔어요. ${TEST_SIZE}문제 중 ${TEST_PASS}개를 맞히면 다음 단계가 열려요.`
-    : v.learned < v.total ? `배운 문장 ${v.learned}/${v.total}. 모두 배우고 ${v.need}개를 충분히 익히면 테스트가 열려요.`
-    : `모두 배웠어요. ${v.need - v.ready}개만 더 익히면 테스트가 열려요. 매일 복습하면 자동으로 익힘이 올라가요.`;
-  return `<div class="card level"><b>${v.step}단계 · ${name}</b><div class="bar"><i style="width:${Math.min(100, v.ready / v.need * 100)}%"></i></div>
-    <p class="mute">익힌 문장 ${Math.min(v.ready, v.need)}/${v.need}</p><p class="mute">${text}</p>${v.open && !v.wait ? '<button class="main" id="examStart">단계 테스트 보기</button>' : ''}</div>`;
+  const v = levelStatus(data, S), left = v.unit.length - v.ready;
+  const text = v.cleared ? '모든 레벨을 통과했어요. 복습으로 계속 다져요.'
+    : v.test ? `이 레벨의 문장을 모두 다졌어요. ${TEST_SIZE}문제 중 ${TEST_PASS}개를 맞히면 다음 레벨이 열려요.`
+    : v.check ? `문장 ${v.unit.length}개를 익혔어요. 화면을 보며 3분만 확인해요. 확인하면 다음 문장이 열려요.`
+    : v.learned < v.unit.length ? `이번에 다질 문장 ${v.unit.length}개 중 ${v.learned}개를 배웠어요.`
+    : `이번 문장을 모두 배웠어요. ${left}개를 다음 복습에서 한 번 더 들으면 확인이 열려요.`;
+  const row = ([name, can], n) => `<p class="${n === v.level && !v.cleared ? '' : 'mute'}">${v.cleared || n < v.level ? '✅' : n === v.level ? '👉' : '🔒'} <b>레벨 ${n} · ${name}</b><br>${can}</p>`;
+  return `<div class="card level"><b>레벨 ${v.level} · ${LEVEL[v.level][0]}</b><p class="mute">${LEVEL[v.level][1]}</p><div class="bar"><i style="width:${v.firm / v.total * 100}%"></i></div>
+    <p class="mute">다진 문장 ${v.firm}/${v.total}</p><p>${text}</p>${v.test ? '<button class="main" data-exam-start="test">레벨 테스트 보기</button>' : v.check ? '<button class="main" data-exam-start="check">확인하기</button>' : ''}
+    <details><summary>레벨 모두 보기</summary>${LEVEL.map(row).join('')}</details></div>`;
 }
-const levelText = () => { const m = maxLevel(data, S, S.set.length); return m > 5 ? '모든 길이' : `${m}글자까지`; };
+const levelText = () => { const m = maxLevel(data, S, S.set.length); return m > 5 ? '모든 길이가' : `${m}글자까지`; };
 const previewView = () => `<h1>오늘의 새 표현</h1><p class="mute">뜻과 상황을 눈으로 익힌 다음, 귀로 연습하세요.</p>${upcoming().map(card).join('')}
   <button class="main" id="start">이제 귀로 연습하기</button><p></p><button id="back">돌아가기</button>`;
 function phrasesView() {
@@ -435,10 +439,12 @@ function picView() {
 let exam = null;
 function examView() {
   const e = exam;
-  if (e.over) return `<div class="stage"><p class="mute">단계 테스트 결과</p><div class="ko">${TEST_SIZE}문제 중 ${TEST_SIZE - e.wrong.length}개 성공</div>
-      <p>${e.pass ? (e.last ? '마지막 단계까지 통과했어요. 정말 대단해요!' : '통과했어요! 다음부터 조금 더 긴 문장이 나와요.') : '아직 조금 부족해요. 틀린 문장을 복습하고 내일 다시 도전해요.'}</p></div>
+  const size = e.qs.length, title = e.kind === 'test' ? '레벨 테스트' : '확인하기';
+  if (e.over) return `<div class="stage"><p class="mute">${title} 결과</p><div class="ko">${size}문제 중 ${size - e.wrong.length}개 성공</div>
+      <p>${e.kind === 'check' ? (e.wrong.length ? '맞힌 문장은 다졌어요. 나머지는 내일부터 다시 익혀요.' : '모두 다졌어요! 다음 문장으로 넘어가요.')
+        : e.pass ? (e.last ? '마지막 레벨까지 통과했어요. 정말 대단해요!' : '통과했어요! 다음 레벨이 열렸어요.') : '아직 조금 부족해요. 틀린 문장을 다시 다진 뒤 도전해요.'}</p></div>
     ${e.wrong.length ? `<h2>내일 다시 나올 문장</h2>${e.wrong.map(id => card(data.items.find(i => i.id === id))).join('')}` : ''}<button class="main" id="examEnd">확인</button>`;
-  const q = e.qs[e.n], head = `<h1>단계 테스트</h1><p class="mute">${e.n + 1} / ${TEST_SIZE}</p>`, go = e.n + 1 < TEST_SIZE ? '다음 문제' : '결과 보기';
+  const q = e.qs[e.n], head = `<h1>${title}</h1><p class="mute">${e.n + 1} / ${size}</p>`, go = e.n + 1 < size ? '다음 문제' : '결과 보기';
   if (q.type === 'listen') return `${head}<p>듣고 맞는 그림을 고르세요.</p><button class="main" id="examHear">🔊 다시 듣기</button>
     <p class="msg ${e.pick === q.item.id ? 'good' : 'bad'}" role="status">${!e.pick ? '' : e.pick === q.item.id ? '맞아요!' : '초록색 테두리가 정답이에요.'}</p>
     <div class="quiz">${q.choices.map((c, n) => `<button data-exam="${c.id}" aria-label="그림 ${n + 1}" class="${!e.pick ? '' : c.id === q.item.id ? 'right' : c.id === e.pick ? 'wrong' : ''}">${scene(c)}</button>`).join('')}</div>
@@ -450,7 +456,12 @@ function examView() {
 const examPlay = () => { const q = exam.qs[exam.n]; playClip(q.type === 'listen' ? q.item[q.voice] : q.item.f, $('#examCard .contour')); };
 function examMove() {
   recReset(); exam.n++; exam.pick = null; exam.shown = false;
-  if (exam.n >= TEST_SIZE) { exam.over = true; exam.pass = gradeTest(S, exam.wrong, localDay()); exam.last = S.passed >= 99; save(); }
+  if (exam.n >= exam.qs.length) {
+    exam.over = true; const day = localDay();
+    if (exam.kind === 'test') { exam.pass = gradeTest(S, exam.wrong, day); exam.last = S.passed >= 99; }
+    else { gradeCheck(S, exam.unit, exam.wrong, day); for (const id of exam.wrong) markWeak(S, id, day); }
+    save();
+  }
   render(); scrollTo(0, 0);
   if (!exam.over && exam.qs[exam.n].type === 'listen') examPlay();
 }
@@ -488,6 +499,11 @@ document.addEventListener('click', e => {
   else if (d.lesson) start(+d.lesson);
   else if (d.quiz) { quizKind = d.quiz; render(); }
   else if (d.pic) answerPic(d.pic);
+  else if (d.examStart) {
+    player.pause(); unhold(); const unit = levelStatus(data, S).unit.map(i => i.id);
+    exam = { kind: d.examStart, unit, qs: d.examStart === 'test' ? makeTest(data, S) : makeCheck(data, S), n: 0, wrong: [], pick: null, shown: false };
+    tab = 'quiz'; render(); scrollTo(0, 0); if (exam.qs[0].type === 'listen') examPlay();
+  }
   else if (d.exam) {
     if (!exam.pick) { exam.pick = d.exam; const a = exam.qs[exam.n].item; if (d.exam !== a.id) exam.wrong.push(a.id); render(); }
     playClip(data.items.find(i => i.id === d.exam).f);
@@ -499,7 +515,6 @@ document.addEventListener('click', e => {
   }
   else ({ start: () => start(), more: () => { extra += 3; start(); }, toggle, next, again, said: press,
     look: () => { preview = true; render(); scrollTo(0, 0); }, back: () => { preview = false; render(); },
-    examStart: () => { player.pause(); unhold(); exam = { qs: makeTest(data, S), n: 0, wrong: [], pick: null, shown: false }; tab = 'quiz'; render(); scrollTo(0, 0); examPlay(); },
     examHear: examPlay, examNext: examMove, examYes: examMove, examShow: () => { exam.shown = true; render(); examPlay(); },
     examNo: () => { exam.wrong.push(exam.qs[exam.n].item.id); examMove(); }, examEnd: () => { exam = null; tab = 'listen'; render(); scrollTo(0, 0); },
     picStart: () => { newRound(); render(); playClip(pq.answer[pq.voice]); },
@@ -510,7 +525,7 @@ document.addEventListener('click', e => {
     stop: () => { player.pause(); unhold(); plan = null; forget(); render(); },
     hear: () => playClip(data.tones[q.k][q.t - 1]), nextq: () => { newQ(); render(); playClip(data.tones[q.k][q.t - 1]); } })[b.id]?.();
 });
-view.addEventListener('toggle', e => { if (e.target.open) openLesson = +e.target.dataset.l; }, true);
+view.addEventListener('toggle', e => { if (e.target.open && e.target.dataset.l) openLesson = +e.target.dataset.l; }, true);
 document.addEventListener('visibilitychange', () => { save(); if (document.hidden && rec?.phase === 'on') { recReset(); recShow(); } if (!document.hidden && !plan) render(); });
 
 /* ---------- 오프라인 저장 ---------- */

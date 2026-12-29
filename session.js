@@ -8,46 +8,68 @@ export const framesFor = sec => Math.max(1, Math.round(sec / FRAME_SEC));
 
 const pause = sec => ({ sil: framesFor(sec) });
 
-// 문장 길이 단계: 글자 수 3 이하 → 4 → 5 → 그 이상. 짧은 것부터 배우고 긴 문장은 차례가 올 때까지 쉰다.
-export const LEVELS = [3, 4, 5, 99];
+// 레벨 0~3은 문장 길이로 나눈다: 1~2글자 → 3 → 4~5 → 그 이상
+export const LEVELS = [2, 3, 5, 99];
 export const levelOf = it => LEVELS.find(n => it.py.length <= n);
-// length: 'auto'(점점 길게) | 3(짧게만) | 0(길이 상관없이 과 순서대로)
+export function maxLevel(data, progress, length = 'auto') {
+  if (length !== 'auto') return length || 99;
+  return LEVELS.find(n => n > (progress.passed || 0)) ?? 99;   // 통과한 레벨의 다음
+}
+// 묶음: 지금 레벨에서 아직 다지지 못한(ok가 아닌) 문장 6개. 배운 것부터 채우므로 이미 배운 문장은 확인만 하면 된다.
+export const UNIT = 6, CHECK_STAGE = 2, REVISIT = 2;
+export function unitItems(data, progress) {
+  const max = maxLevel(data, progress), st = i => progress.items[i.id];
+  const rest = data.items.filter(i => levelOf(i) === max && !st(i)?.ok);
+  return [...rest.filter(st), ...rest.filter(i => !st(i))].slice(0, UNIT);
+}
+// length: 'auto'(레벨과 묶음대로) | 3(짧게만) | 0(길이 상관없이 과 순서대로)
 export function newItems(data, progress, length = 'auto', lesson = null) {
   const list = data.items.filter(i => !progress.items[i.id] && (lesson === null || i.lesson === lesson));
   if (length === 0 || lesson !== null) return list;
-  const sorted = list.map((i, n) => [levelOf(i), n, i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
-  return sorted.filter(i => levelOf(i) <= maxLevel(data, progress, length));
+  const max = maxLevel(data, progress, length);
+  if (length !== 'auto') return list.filter(i => levelOf(i) <= max).sort((a, b) => levelOf(a) - levelOf(b));
+  return [...list.filter(i => levelOf(i) < max), ...unitItems(data, progress).filter(i => !progress.items[i.id])];
 }
-export function maxLevel(data, progress, length = 'auto') {
-  if (length !== 'auto') return length || 99;
-  return LEVELS.find(n => n > (progress.passed || 0)) ?? 99;   // 테스트를 통과한 길이의 다음 단계
+// 묶음을 모두 배우고 다음 날 이후 복습까지 하면 확인이 열린다. 레벨의 문장을 모두 다지면 레벨 테스트가 열린다.
+export const TEST_SIZE = 10, TEST_PASS = 8;
+export function levelStatus(data, progress) {
+  const max = maxLevel(data, progress), items = data.items.filter(i => levelOf(i) === max), unit = unitItems(data, progress);
+  const cleared = (progress.passed || 0) >= 99, firm = items.filter(i => progress.items[i.id]?.ok).length;
+  const learned = unit.filter(i => progress.items[i.id]).length, ready = unit.filter(i => progress.items[i.id]?.stage >= CHECK_STAGE).length;
+  return { level: LEVELS.indexOf(max), max, total: items.length, firm, unit, learned, ready, cleared,
+    check: !cleared && unit.length > 0 && ready === unit.length, test: !cleared && firm === items.length };
 }
-// 단계 테스트: 그 길이를 모두 배우고 80%가 READY_STAGE(배운 뒤 사흘쯤 복습)에 이르면 열린다
-export const READY_STAGE = 3, TEST_SIZE = 10, TEST_PASS = 8;
-export function levelStatus(data, progress, day) {
-  const max = maxLevel(data, progress), items = data.items.filter(i => levelOf(i) === max);
-  const learned = items.filter(i => progress.items[i.id]).length;
-  const ready = items.filter(i => progress.items[i.id]?.stage >= READY_STAGE).length, need = Math.ceil(items.length * .8);
-  const cleared = (progress.passed || 0) >= 99, open = !cleared && learned === items.length && ready >= need;
-  return { step: LEVELS.indexOf(max) + 1, max, total: items.length, learned, ready, need, cleared, open, wait: open && progress.failed === day };
+const shuffled = (a, rnd) => a.map(x => [rnd(), x]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
+const questions = (data, progress, items, rnd) => items.map((item, n) => n % 2 ? { type: 'speak', item }
+  : { type: 'listen', item, ...pictureQuestion(data, progress, { retry: item.id, rnd }) });
+// 확인: 묶음의 문장 전부와, 전에 다진 문장 두 개
+export function makeCheck(data, progress, rnd = Math.random) {
+  const max = maxLevel(data, progress), old = data.items.filter(i => progress.items[i.id]?.ok && levelOf(i) <= max);
+  return questions(data, progress, shuffled([...unitItems(data, progress), ...shuffled(old, rnd).slice(0, REVISIT)], rnd), rnd);
+}
+// 맞힌 문장만 다진 문장이 된다. 틀린 문장은 내일부터 다시 익혀 다음 묶음에서 확인한다.
+export function gradeCheck(progress, ids, wrongIds, day) {
+  for (const id of ids) if (wrongIds.includes(id)) loosen(progress, id, day); else progress.items[id].ok = true;
+}
+function loosen(progress, id, day) {
+  const p = progress.items[id]; if (!p) return;
+  delete p.ok; p.stage = 1; p.due = day + 1; p.last = day;
 }
 export function makeTest(data, progress, rnd = Math.random) {
   const max = maxLevel(data, progress);
-  const items = data.items.filter(i => levelOf(i) === max).map(i => [rnd(), i]).sort((a, b) => a[0] - b[0]).slice(0, TEST_SIZE).map(x => x[1]);
-  return items.map((item, n) => n % 2 ? { type: 'speak', item }
-    : { type: 'listen', item, ...pictureQuestion(data, progress, { retry: item.id, rnd }) });
+  return questions(data, progress, shuffled(data.items.filter(i => levelOf(i) === max), rnd).slice(0, TEST_SIZE), rnd);
 }
-// 틀린 문장은 내일 복습. 통과하면 다음 길이가 열린다.
+// 통과하면 다음 레벨이 열리고, 아니면 틀린 문장을 다시 다진 뒤 도전한다.
 export function gradeTest(progress, wrongIds, day) {
   const pass = TEST_SIZE - wrongIds.length >= TEST_PASS;
-  for (const id of wrongIds) markWeak(progress, id, day);
-  if (pass) { progress.passed = LEVELS.find(n => n > (progress.passed || 0)) ?? 99; delete progress.failed; }
-  else progress.failed = day;
+  for (const id of wrongIds) if (pass) markWeak(progress, id, day); else loosen(progress, id, day);
+  if (pass) progress.passed = LEVELS.find(n => n > (progress.passed || 0)) ?? 99;
   return pass;
 }
+// 배운 3글자 이하는 레벨 0에서도 계속 복습하고, 더 긴 문장은 그 레벨이 될 때까지 쉰다
 export const activeItems = (data, progress, length = 'auto') => {
-  const known = data.items.filter(i => progress.items[i.id]), max = maxLevel(data, progress, length);
-  return known.filter(i => levelOf(i) <= max);
+  const max = Math.max(3, maxLevel(data, progress, length));
+  return data.items.filter(i => progress.items[i.id] && levelOf(i) <= max);
 };
 
 // 한국어 도움은 표현마다 단계에 따라 천천히 줄어든다: 2 = 뜻을 먼저, 1 = 내 대답의 뜻은 떠올린 뒤에(2주쯤), 0 = 중국어 먼저, 뜻은 맨 끝에(한 달쯤)
