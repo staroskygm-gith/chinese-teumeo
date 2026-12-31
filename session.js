@@ -92,7 +92,7 @@ export function kindFor(stage, mode, turnNo) {
 }
 
 // ko: 새 표현에서 한국어를 얼마나 쓰는가. 'full' | 'once'(뜻 한 번만) | 'none'
-export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = 'full', gate = false, easy = false }) {
+export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = 'full', gate = false, easy = false, qa = null }) {
   const turn = (clip, extra) => pause((dur[clip] * 1.2 + extra) * pauseScale);
   const q = it.q;
   // 따라 말하기. gate면 두 번 말할 틈을 주고, 버튼을 눌러야 'ok' 소리와 함께 넘어간다.
@@ -143,6 +143,11 @@ export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = '
     if (help === 0 && !gate) p.push(q.m, pause(.3), it.f, pause(.9));
     return p;
   }
+  // 바꿔 말하기: 새 낱말 → 낱말을 문장에 넣기, 낱말만 듣고 문장 말하기, 값을 묻고 대답 알아듣기
+  if (kind === 'swapNew') return [cues.word, pause(.3), it.word.k, pause(.4), it.word.c, pause(.6), ...sayKo(it.word.c, .8, it.word.k),
+    cues.put, pause(.3), it.k, pause(.15), ...ask(2), ...sayKo(it.s, .8), ...say(it.f, .8)];
+  if (kind === 'swapWord') return [it.word.k, pause(.15), ...ask(2), it.m, pause(.5), ...sayKo(it.f, .7)];
+  if (kind === 'swapAsk') return [qa.k, pause(.15), 'chime', { ...turn(qa.f, 1.6), ...(gate ? { skip: true } : {}) }, qa.f, pause(.6), it.m, turn(it.m, 1.6), it.k, pause(.4), ...sayKo(it.f, .7)];
   if (kind === 'echo') return [it.m, turn(it.m, 1), ...say(it.f, 1), ...after];
   if (kind === 'listen')
     return [it.m, turn(it.m, 1.6), ...(gate ? sayKo(it.f, .8) : [it.k, pause(.5), ...say(it.f, .8)])];
@@ -151,6 +156,20 @@ export function partsFor(kind, it, { dur, cues, pauseScale = 1, help = 2, ko = '
 }
 
 export const partSec = (p, dur) => typeof p === 'string' ? dur[p] : p.sil * FRAME_SEC;
+
+// 부분들을 이어 한 구간으로 만들고, 누를 수 있는 틈의 시각을 적는다. 반환값: 끝나는 시각
+function addSeg(segs, dur, kind, item, parts, help = 2, more = {}) {
+  const start = segs.at(-1)?.end || 0, gates = [], skips = [], starts = [], guard = framesFor(GUARD) * FRAME_SEC;
+  let t = start;
+  for (const p of parts) {
+    const len = partSec(p, dur);
+    if (p.gate) gates.push({ from: starts.at(-(p.back || 1)), start: t, end: t + len, ok: t + len + guard, after: t + len + guard + dur.ok });
+    if (p.skip) skips.push({ start: t, end: t + len });
+    starts.push(t); t += len;
+  }
+  segs.push({ kind, item, parts, start, end: t, help, gates, skips, ...more });
+  return t;
+}
 
 export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pauseScale = 1, lesson = null, mode = 'auto', gate = false, length = 'auto', chain = false, first = true, heard = new Map() }) {
   // 안내 말도 충분히 익숙해지면 중국어로 바뀐다
@@ -168,17 +187,7 @@ export function buildPlan(data, progress, { day, minutes = 10, newLimit = 5, pau
   const pool = [...known]; let t = 0, pending = [], recalls = 0, fills = 0;
   const unit = lesson === null && length === 'auto' ? new Set(unitItems(data, progress).map(i => i.id)) : new Set();
 
-  const push = (kind, item, parts, help = 2) => {
-    const start = t;
-    const gates = [], skips = [], starts = [];
-    for (const p of parts) {
-      const len = partSec(p, data.dur);
-      if (p.gate) gates.push({ from: starts.at(-(p.back || 1)), start: t, end: t + len, ok: t + len + framesFor(GUARD) * FRAME_SEC, after: t + len + framesFor(GUARD) * FRAME_SEC + data.dur.ok });
-      if (p.skip) skips.push({ start: t, end: t + len });
-      starts.push(t); t += len;
-    }
-    segs.push({ kind, item, parts, start, end: t, help, gates, skips });
-  };
+  const push = (kind, item, parts, help = 2) => { t = addSeg(segs, data.dur, kind, item, parts, help); };
   const add = (kind, it) => {
     const help = kind === 'learn' || kind === 'relearn' ? (ko === 'none' ? 0 : 2) : helpFor(st(it.id)?.stage || 0, mode);
     push(kind, it, partsFor(kind, it, { ...ctx, help, easy: it.py.length >= 5 && (st(it.id)?.stage || 0) < 3 }), help);
@@ -277,4 +286,36 @@ export function waitAt(seg, t, reps) {
   const g = seg.gates.find(g => t >= g.end && t < g.ok);
   if (!g) return null;
   return reps < MAX_REPEAT ? { to: g.from, repeat: true } : { to: g.after, repeat: false };
+}
+
+/* 바꿔 말하기: 문장 틀 하나에 낱말만 바꿔 말한다. 레벨 기록(items)과 따로 progress.swap에 { n, last, born }으로 남긴다. */
+export const SWAP_NEW = 3;   // 틀마다 하루에 새로 배우는 낱말 수
+export const allItems = data => [...data.items, ...data.swaps.flatMap(s => s.items)];
+export function buildSwap(data, progress, n, { day, minutes = 10, pauseScale = 1, gate = false, chain = false, first = true, heard = new Map() }) {
+  const set = data.swaps[n], rec = progress.swap || {}, segs = [], ctx = { dur: data.dur, cues: data.cues, pauseScale, gate, qa: set.ask };
+  const count = new Map(set.items.map(i => [i.id, rec[i.id]?.n || 0])), pos = new Map();
+  const pool = set.items.filter(i => rec[i.id]);
+  const news = set.items.filter(i => !rec[i.id]).slice(0, Math.max(0, SWAP_NEW - pool.filter(i => rec[i.id].born === day).length));
+  const add = (kind, item, parts, more) => addSeg(segs, data.dur, kind, item, parts, 2, more);
+  const { c, k } = set.frame;
+  let t = add('frame', null, first ? [data.cues.swap, pause(.5), k, pause(.4), c, pause(.8), k, pause(.4), c, pause(1.2)] : [pause(.3)], { text: set.title }), turns = 0, since = 9;
+  while (t < minutes * 60) {
+    const last = segs.at(-1).item;
+    if (news.length && (pool.length < 2 || since >= 4)) {      // 낱말 둘은 있어야 바꿔 말할 수 있다. 그 뒤로는 네 번 연습하고 하나씩
+      const it = news.shift(); t = add('swapNew', it, partsFor('swapNew', it, ctx));
+      pool.push(it); pos.set(it.id, segs.length); since = 0; continue;
+    }
+    const it = pool.filter(i => i !== last || pool.length === 1).sort((a, b) => (pos.get(a.id) || 0) - (pos.get(b.id) || 0) || count.get(a.id) - count.get(b.id) || (heard.get(a.id) || 0) - (heard.get(b.id) || 0))[0];
+    const seen = count.get(it.id);
+    const kind = seen < 2 ? 'recall' : set.ask ? ['swapAsk', 'swapWord', 'listen'][turns % 3] : ['swapWord', 'dialog', 'swapWord', 'recall'][turns % 4];
+    t = add(kind, it, partsFor(kind, it, ctx));
+    count.set(it.id, seen + 1); pos.set(it.id, segs.length); turns++; since++;
+  }
+  if (!chain) t = add('cue', null, [data.cues.end, pause(.5)]);
+  return { segs, total: t };
+}
+// 끝내 누르지 않은(weak) 낱말은 횟수를 올리지 않고, 어렵다고 한 낱말은 줄인다
+export function markSwap(progress, id, day, { weak = false, hard = false } = {}) {
+  const p = (progress.swap ??= {})[id] ??= { n: 0, born: day };
+  p.n = hard ? Math.max(0, p.n - 2) : p.n + (weak ? 0 : 1); p.last = day;
 }
