@@ -345,3 +345,25 @@ export function markSwap(progress, id, day, { weak = false, hard = false } = {})
   const p = (progress.swap ??= {})[id] ??= { n: 0, born: day };
   p.n = hard ? Math.max(0, p.n - 2) : p.n + (weak ? 0 : 1); p.last = day;
 }
+
+// 오늘 할 바꿔 말하기: 하던 틀을 이어서, 없으면 처음 열린 틀. 열린 틀을 모두 익혔으면 섞어 말하기
+export function swapFocus(data, progress) {
+  const rec = progress.swap || {}, last = s => Math.max(-1, ...s.items.map(i => rec[i.id]?.last ?? -1));
+  const open = data.swaps.map((s, n) => ({ s, n })).filter(({ s, n }) => swapUnlocked(data, progress, n) && !swapFirm(s, rec));
+  const doing = open.filter(({ s }) => last(s) >= 0).sort((a, b) => last(b.s) - last(a.s) || b.n - a.n)[0];
+  const later = open.filter(({ n }) => n >= SWAP_FREE).at(-1);
+  return (doing || later || open[0])?.n ?? 'mix';
+}
+
+// 찾기: 한국어 뜻, 한글 소리, 병음(성조 없이도), 한자로 찾는다
+const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/[\s.,?!~·…？！，。'‘’]/g, '');
+export function searchItems(items, query) {
+  const q = plain(query).replace(/[ㄱ-ㅎㅏ-ㅣ]+$/, '');   // 아직 덜 친 글자는 빼고 찾는다
+  if (!q) return [];
+  const score = i => { const ko = plain(i.ko);
+    if (ko.startsWith(q)) return 0;
+    if (ko.includes(q) || (i.word && plain(i.word.ko).includes(q))) return 1;
+    return [i.hint.join(''), i.py.join(''), i.zh].some(x => plain(x).includes(q)) ? 2 : plain(i.q.ko).includes(q) ? 3 : 9; };
+  const seen = new Set();
+  return items.map(i => [score(i), i]).filter(([n, i]) => n < 9 && !seen.has(plain(i.zh)) && seen.add(plain(i.zh))).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+}
