@@ -357,6 +357,12 @@ export function swapFocus(data, progress) {
 
 // 찾기: 한국어 뜻, 한글 소리, 병음(성조 없이도), 한자로 찾는다
 const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/[\s.,?!~·…？！，。'‘’]/g, '');
+// 최근 찾은 말: 새것이 앞, 같은 말은 한 번만
+export const RECENT = 8;
+export function addRecent(list, query) {
+  const q = query.trim().replace(/\s+/g, ' ').replace(/[ㄱ-ㅎㅏ-ㅣ]+$/, '').trim().slice(0, 30);
+  return q ? [q, ...(list || []).filter(x => plain(x) !== plain(q))].slice(0, RECENT) : list || [];
+}
 export function searchItems(items, query) {
   const q = plain(query).replace(/[ㄱ-ㅎㅏ-ㅣ]+$/, '');   // 아직 덜 친 글자는 빼고 찾는다
   if (!q) return [];

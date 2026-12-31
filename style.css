@@ -104,3 +104,8 @@ summary::after{content:"";flex:none;width:9px;height:9px;margin:6px 4px 0 14px;b
 summary>.mute{margin-left:auto}.steps details{margin-bottom:14px}#view>details+p{margin-top:12px}
 @media(max-height:720px){main:has(.said){padding-top:12px}.said .main{min-height:64px}main:has(.said) .stage{padding:12px 16px;margin-bottom:10px}main:has(.said) .stage p{margin-bottom:4px}
  main:has(.said) .scene{height:64px;font-size:40px}main:has(.said) .stage .ko{min-height:0}main:has(.said) .contour{max-height:110px;margin:4px 0}.controls button{min-height:60px}main:has(.said){padding-bottom:calc(160px + env(safe-area-inset-bottom))}}
+.recent{margin:0 0 20px}.recenthead{display:flex;justify-content:space-between;align-items:center}
+.recenthead button{border:0;background:none;color:var(--mute);font-size:16px;padding:8px 2px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chip{display:flex;max-width:100%;border:1px solid var(--line);background:var(--card);border-radius:12px}
+.chip button{border:0;background:none}.chip button:first-child{padding-right:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip button:last-child{min-width:44px;flex:none;padding:8px;color:var(--mute)}

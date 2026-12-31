@@ -1,4 +1,4 @@
-import { swapFocus, searchItems, levelOf, allItems, buildSwap, markSwap, SWAP_NEW, SWAP_FIRM, swapUnlocked, levelStatus, makeTest, gradeTest, makeCheck, gradeCheck, LEVELS, TEST_SIZE, TEST_PASS, newItems, activeItems, maxLevel, pressAt, waitAt, zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
+import { swapFocus, searchItems, addRecent, levelOf, allItems, buildSwap, markSwap, SWAP_NEW, SWAP_FIRM, swapUnlocked, levelStatus, makeTest, gradeTest, makeCheck, gradeCheck, LEVELS, TEST_SIZE, TEST_PASS, newItems, activeItems, maxLevel, pressAt, waitAt, zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
 import { track, compare } from './pitch.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -409,6 +409,10 @@ function drillView() {
 /* 내 기록: 얼마나 왔는지 보고, 문장을 찾는다 */
 const known = i => S.items[i.id] || S.swap?.[i.id];
 const rows = its => its.map(i => i.id === open ? card(i) : `<button class="row" data-open="${i.id}"><span>${known(i) ? '✅ ' : ''}${esc(i.ko)}</span><span class="mini" aria-hidden="true">${i.scene.slice(0, 2).map(x => esc(x[0])).join('')}</span></button>`).join('');
+// 결과가 있는 검색만, 다 친 뒤(엔터·칸을 벗어남·문장을 엶)에 남긴다
+const remember = () => { if (query.trim() && searchItems(allItems(data), query).length) { S.recent = addRecent(S.recent, query); save(); } };
+const recentHtml = () => S.recent?.length ? `<section class="recent" aria-label="최근 찾은 말"><div class="recenthead"><b>최근 찾은 말</b><button id="recentClear">모두 지우기</button></div>
+  <div class="chips">${S.recent.map((r, n) => `<span class="chip"><button data-again="${n}">${esc(r)}</button><button data-forget="${n}" aria-label="${esc(r)} 지우기">✕</button></span>`).join('')}</div></section>` : '';
 function foundHtml() {
   const ok = i => !onlyKnown || known(i);
   if (query.trim()) {
@@ -417,8 +421,8 @@ function foundHtml() {
   }
   const groups = [...data.lessons.map((name, l) => ({ key: 'l' + l, name, its: data.items.filter(i => i.lesson === l), l })), ...data.swaps.map((s, n) => ({ key: 's' + n, name: '바꿔 말하기 · ' + s.title, its: s.items }))]
     .map(g => ({ ...g, all: g.its.length, its: g.its.filter(ok) })).filter(g => g.its.length);
-  return groups.map(g => `<details data-l="${g.key}" ${g.key === openLesson ? 'open' : ''}><summary>${esc(g.name)}<span class="mute">${g.its.filter(known).length}/${g.all}</span></summary>${rows(g.its)}
-    ${g.l === undefined ? '' : `<div class="btns"><button data-lesson="${g.l}">이 과만 이어폰으로 듣기</button></div>`}</details>`).join('') || '<p class="mute">아직 배운 문장이 없어요.</p>';
+  return recentHtml() + (groups.map(g => `<details data-l="${g.key}" ${g.key === openLesson ? 'open' : ''}><summary>${esc(g.name)}<span class="mute">${g.its.filter(known).length}/${g.all}</span></summary>${rows(g.its)}
+    ${g.l === undefined ? '' : `<div class="btns"><button data-lesson="${g.l}">이 과만 이어폰으로 듣기</button></div>`}</details>`).join('') || '<p class="mute">아직 배운 문장이 없어요.</p>');
 }
 function mineView() {
   const days = Object.values(S.days), min = Math.floor(days.reduce((a, d) => a + (d.sec || 0), 0) / 60);
@@ -563,7 +567,9 @@ document.addEventListener('click', e => {
   else if (d.known) { onlyKnown = d.known === '1'; render(); }
   else if (d.letters) { S.set.letters = d.letters === '1'; save(); render(); }
   else if (d.clip) { const it = allItems(data).find(i => [i.f, i.s, i.m].includes(d.clip)); playClip(d.clip, it && b.closest('.card')?.querySelector('.contour')); }
-  else if (d.open) { recReset(); open = d.open; const i = itemOf(open); openLesson = i.swap === undefined ? 'l' + i.lesson : 's' + i.swap; render(); playClip(i.f, $('.card .contour')); }
+  else if (d.again) { query = S.recent[d.again]; open = null; remember(); render(); }
+  else if (d.forget) { S.recent.splice(+d.forget, 1); save(); $('#found').innerHTML = foundHtml(); }
+  else if (d.open) { if (tab === 'mine') remember(); recReset(); open = d.open; const i = itemOf(open); openLesson = i.swap === undefined ? 'l' + i.lesson : 's' + i.swap; render(); playClip(i.f, $('.card .contour')); }
   else if (d.lesson) start(+d.lesson);
   else if (d.swap) show(+d.swap);
   else if (d.swapstart) start('swap' + d.swapstart);
@@ -582,7 +588,7 @@ document.addEventListener('click', e => {
     playClip(data.tones[q.k][+d.pick - 1]);
   }
   else ({ start: () => start(), more: () => { extra += 3; start(); }, toggle, next, again, said: press,
-    look: () => show('preview'), gear: () => show('settings'), back: () => history.back(),
+    recentClear: () => { S.recent = []; save(); $('#found').innerHTML = foundHtml(); }, look: () => show('preview'), gear: () => show('settings'), back: () => history.back(),
     examHear: examPlay, examNext: examMove, examYes: examMove, examShow: () => { exam.shown = true; render(); examPlay(); },
     examNo: () => { exam.wrong.push(exam.qs[exam.n].item.id); examMove(); }, examEnd: () => { tab = 'today'; closeSub(); },
     picStart: () => { newRound(); render(); playClip(pq.answer[pq.voice]); },
@@ -595,6 +601,8 @@ document.addEventListener('click', e => {
 });
 view.addEventListener('toggle', e => { if (e.target.open && e.target.dataset.l) openLesson = e.target.dataset.l; }, true);
 view.addEventListener('input', e => { if (e.target.id === 'q') { query = e.target.value; open = null; $('#found').innerHTML = foundHtml(); } });
+view.addEventListener('change', e => { if (e.target.id === 'q') remember(); });
+view.addEventListener('keydown', e => { if (e.target.id === 'q' && e.key === 'Enter' && !e.isComposing) e.target.blur(); });   // 자판을 내려 결과가 보이게
 document.addEventListener('visibilitychange', () => { save(); if (document.hidden && rec?.phase === 'on') { recReset(); recShow(); } if (!document.hidden && !plan) render(); });
 
 /* ---------- 오프라인 저장 ---------- */
