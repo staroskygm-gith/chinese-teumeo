@@ -291,7 +291,33 @@ export function waitAt(seg, t, reps) {
 /* 바꿔 말하기: 문장 틀 하나에 낱말만 바꿔 말한다. 레벨 기록(items)과 따로 progress.swap에 { n, last, born }으로 남긴다. */
 export const SWAP_NEW = 3;   // 틀마다 하루에 새로 배우는 낱말 수
 export const allItems = data => [...data.items, ...data.swaps.flatMap(s => s.items)];
-export function buildSwap(data, progress, n, { day, minutes = 10, pauseScale = 1, gate = false, chain = false, first = true, heard = new Map() }) {
+// 처음 세 틀은 늘 열려 있다. 그 뒤는 앞 틀의 낱말을 모두 SWAP_FIRM번 이상 말하면 하나씩 열린다. 섞어 말하기는 낱말 3개를 배운 틀이 둘이면 열린다.
+export const SWAP_FREE = 3, SWAP_FIRM = 8;
+const swapFirm = (set, rec) => set.items.every(i => rec[i.id]?.n >= SWAP_FIRM);
+export function swapUnlocked(data, progress, n) {
+  const rec = progress.swap || {}, sets = data.swaps;
+  if (n === 'mix') return sets.filter(s => s.items.filter(i => rec[i.id]).length >= SWAP_NEW).length >= 2;
+  if (n < SWAP_FREE || sets[n].items.some(i => rec[i.id])) return true;
+  return n === SWAP_FREE ? sets.slice(0, SWAP_FREE).some(s => swapFirm(s, rec)) : swapFirm(sets[n - 1], rec);
+}
+// 섞어 말하기: 배운 낱말만, 바로 앞과 다른 틀로. 어떤 틀인지 스스로 골라야 하므로 낱말만 들려주지 않고 뜻 전체를 들려준다.
+function buildMix(data, progress, { day, minutes = 10, pauseScale = 1, gate = false, chain = false, first = true, heard = new Map(), rnd = Math.random }) {
+  const rec = progress.swap || {}, segs = [], pos = new Map(), { cues, dur } = data;
+  const pool = shuffled(data.swaps.flatMap(s => s.items).filter(i => rec[i.id]), rnd);
+  let t = addSeg(segs, dur, 'frame', null, first ? [cues.mix, pause(.8)] : [pause(.3)], 2, { text: '여러 문장 섞어 말하기' }), turns = 0;
+  while (t < minutes * 60) {
+    const last = segs.at(-1).item, other = pool.filter(i => i.swap !== last?.swap);
+    const it = (other.length ? other : pool).sort((a, b) => (pos.get(a.id) || 0) - (pos.get(b.id) || 0) || (heard.get(a.id) || 0) - (heard.get(b.id) || 0))[0];
+    const qa = data.swaps[it.swap].ask, kind = turns % 3 < 2 ? 'recall' : qa ? 'swapAsk' : 'dialog';
+    t = addSeg(segs, dur, kind, it, partsFor(kind, it, { dur, cues, pauseScale, gate, qa }));
+    pos.set(it.id, segs.length); turns++;
+  }
+  if (!chain) t = addSeg(segs, dur, 'cue', null, [cues.end, pause(.5)]);
+  return { segs, total: t };
+}
+export function buildSwap(data, progress, n, opts) {
+  if (n === 'mix') return buildMix(data, progress, opts);
+  const { day, minutes = 10, pauseScale = 1, gate = false, chain = false, first = true, heard = new Map() } = opts;
   const set = data.swaps[n], rec = progress.swap || {}, segs = [], ctx = { dur: data.dur, cues: data.cues, pauseScale, gate, qa: set.ask };
   const count = new Map(set.items.map(i => [i.id, rec[i.id]?.n || 0])), pos = new Map();
   const pool = set.items.filter(i => rec[i.id]);

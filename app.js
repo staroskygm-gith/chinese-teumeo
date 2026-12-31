@@ -1,4 +1,4 @@
-import { allItems, buildSwap, markSwap, SWAP_NEW, levelStatus, makeTest, gradeTest, makeCheck, gradeCheck, LEVELS, TEST_SIZE, TEST_PASS, newItems, activeItems, maxLevel, pressAt, waitAt, zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
+import { allItems, buildSwap, markSwap, SWAP_NEW, SWAP_FIRM, swapUnlocked, levelStatus, makeTest, gradeTest, makeCheck, gradeCheck, LEVELS, TEST_SIZE, TEST_PASS, newItems, activeItems, maxLevel, pressAt, waitAt, zhOnlyCount, buildPlan, assemble, markDone, markHard, markWeak, pictureQuestion, QUIZ_MIN, localDay } from './session.js';
 import { track, compare } from './pitch.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -170,7 +170,7 @@ function mediaState() {
 
 // 한 묶음의 계획과 오디오를 만든다. '계속'(minutes 0)은 10분 묶음을 끊임없이 잇는다.
 let endless = false, lessonNow = null, heard = new Map(), heardN = 0, upNext = null;
-const swapNo = l => typeof l === 'string' ? +l.slice(4) : null;   // 'swap0' → 0
+const swapNo = l => typeof l !== 'string' ? null : l === 'swapmix' ? 'mix' : +l.slice(4);   // 'swap0' → 0
 async function prepare(progress, first) {
   const day = localDay(), left = Math.max(0, S.set.fresh + extra - (progress.days[day]?.fresh || 0));
   const sw = swapNo(lessonNow);
@@ -378,12 +378,13 @@ const LEVEL = [['첫소리', '한두 글자로 인사하고 네, 아니요를 �
   ['여행 회화', '네다섯 글자로 주문하고 길을 묻고 택시를 타요'], ['짧은 대화', '여섯 글자 이상으로 내 소개와 약속을 말해요']];
 const swapKnown = s => s.items.filter(i => S.swap?.[i.id]).length;
 const swapCard = () => `<h2>바꿔 말하기</h2><p class="mute">문장 하나에서 낱말만 바꿔 여러 말을 해요.${(S.passed || 0) < LEVELS[0] ? ' 레벨 1부터 권하지만 지금 맛보기로 해도 괜찮아요.' : ''}</p>
-  ${data.swaps.map((s, n) => `<button class="row" data-swap="${n}"><span>${esc(s.title)}</span><span class="mute">낱말 ${swapKnown(s)}/${s.items.length}</span></button>`).join('')}`;
+  ${swapUnlocked(data, S, 'mix') ? '<button class="row" data-swapstart="mix"><span>🔀 <b>섞어 말하기</b></span><span class="mute">배운 문장 모두</span></button>' : '<p class="mute">🔒 섞어 말하기는 두 가지 문장에서 낱말을 3개씩 배우면 열려요.</p>'}
+  ${data.swaps.map((s, n) => `<button class="row" data-swap="${n}"><span>${swapUnlocked(data, S, n) ? '' : '🔒 '}${esc(s.title)}</span><span class="mute">낱말 ${swapKnown(s)}/${s.items.length}</span></button>`).join('')}`;
 function swapView(n) {
   const s = data.swaps[n];
   return `<h1>${esc(s.title)}</h1><p class="mute">${esc(s.note)}. 눌러서 먼저 들어 본 다음 귀로 연습하세요. 새 낱말은 하루에 ${SWAP_NEW}개씩 나와요.</p>
     ${s.items.map(i => `<button class="row" data-clip="${i.f}"><span>${S.swap?.[i.id] ? '✅ ' : ''}${esc(i.ko)}<br><span class="mute">${esc((S.set.letters ? i.py : i.hint).join(' '))}</span></span><span class="mini" aria-hidden="true">${i.scene.map(x => esc(x[0])).join('')}</span></button>`).join('')}
-    <p></p><button class="main" data-swapstart="${n}">귀로 연습하기</button><p></p><button id="swapBack">돌아가기</button>`;
+    <p></p>${swapUnlocked(data, S, n) ? `<button class="main" data-swapstart="${n}">귀로 연습하기</button>` : `<p class="mute">🔒 ${n === 3 ? '앞의 세 가지 중 하나에서' : `‘${esc(data.swaps[n - 1].title)}’에서`} 모든 낱말을 ${SWAP_FIRM}번씩 말하면 귀로 연습할 수 있어요. 지금은 눌러서 들어 보세요.</p>`}<p></p><button id="swapBack">돌아가기</button>`;
 }
 function levelCard() {
   const v = levelStatus(data, S), left = v.unit.length - v.ready;
