@@ -302,6 +302,22 @@ function partAt() {
   }
   return { s, p: null, prev, frac: 1, len: 0 };
 }
+// 내 대답이 아닌 말: 상대의 말, 또는 값을 물을 때 내가 묻는 말
+function otherLine(s) {
+  const i = s?.item; if (!i) return null;
+  const ask = s.kind === 'swapAsk' ? data.swaps[i.swap].ask : null, line = ask || i.q, clip = ask ? ask.f : i.q.m;
+  return s.parts.includes(clip) ? { line, clip, who: ask ? '내가 묻는 말' : '상대 말' } : null;
+}
+// 발음은 소리가 처음 나올 때부터 보인다. 먼저 떠올려 볼 틈을 남긴다.
+function otherHtml(s) {
+  const o = otherLine(s); if (!o) return '';
+  return `<div class="other" id="other"><span class="who">${o.who}${s.help ? ` · ${esc(o.line.ko)}` : '<span id="otherKo" hidden> · ' + esc(o.line.ko) + '</span>'}</span><b id="otherSay">${esc((S.set.letters ? o.line.py : o.line.hint).join(' '))}</b>${S.set.letters ? `<span lang="zh-CN">${esc(o.line.zh)}</span>` : ''}</div>`;
+}
+function showOther(a) {
+  const el = $('#other'), o = el && otherLine(a.s); if (!o) return;
+  let t = a.s.start; for (const p of a.s.parts) { if (p === o.clip) break; t += typeof p === 'string' ? data.dur[p] : p.sil * .024; }
+  el.classList.toggle('yet', player.currentTime < t); el.classList.toggle('on', a.p === o.clip);
+}
 function turnText({ s, p, prev, len }) {
   if (!s.item || !p) return '';
   const i = s.item, zh = [i.f, i.s, i.m, ...i.chunks.map(c => c.c), ...i.steps.map(c => c.c), i.word?.c];
@@ -317,6 +333,7 @@ function animate() {
   if (!one.paused && toneSvg) drawTone(toneSvg, one.duration ? one.currentTime / one.duration : 0);
   if (plan && !player.paused && $('#now')) {
     const a = partAt(), i = a.s.item, el = $('#turn'), text = turnText(a);
+    showOther(a);
     if (i) drawTone($('#now .contour'), [i.f, i.s, i.m].includes(a.p) ? a.frac : null);
     if (el.textContent !== text) { el.textContent = text; el.classList.toggle('speak', text.startsWith('🎤')); }
     const said = $('#said'); if (said) said.disabled = pressAt(a.s, player.currentTime, reps) === null;
@@ -336,10 +353,11 @@ function showSeg() {
   const s = plan?.segs[cur]; if (!s) return;
   showMeta();
   const el = $('#now'); if (!el) return;
-  el.innerHTML = `<p class="mute">${KIND[s.kind]}</p>${s.item ? scene(s.item) : ''}<div class="ko">${s.item && !s.help ? '<button id="reveal">뜻 보기</button>' : s.item ? talk(s) : esc(s.text || '이어폰을 끼고 편하게 들으세요')}</div>${s.item ? contour(s.item.tones, S.set.letters ? s.item.py : s.item.hint) : ''}`;
+  el.innerHTML = `<p class="mute">${KIND[s.kind]}</p>${s.item ? scene(s.item) + otherHtml(s) : ''}<div class="ko">${s.item && !s.help ? '<button id="reveal">뜻 보기</button>' : s.item ? talk(s) : esc(s.text || '이어폰을 끼고 편하게 들으세요')}</div>${s.item ? contour(s.item.tones, S.set.letters ? s.item.py : s.item.hint) : ''}`;
+  showOther(partAt());
 }
 
-const talk = s => (s.kind === 'dialog' ? `<p class="mute">상대: ${esc(s.item.q.ko)}</p>` : '') + esc(s.item.ko);
+const talk = s => esc(s.item.ko);
 
 /* ---------- 화면 ---------- */
 const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-set="${key}" data-v="${v}" aria-pressed="${S.set[key] === v}">${l}</button>`).join('')}</div>`;
@@ -468,7 +486,7 @@ const card = i => `<div class="card">${scene(i)}<div class="ko">${esc(i.ko)}</di
   <div class="rec" data-rec="${i.id}">${recHtml(i)}</div>
   ${i.chunks.length ? `<p class="mute">나눠서 듣기</p><div class="btns">${i.chunks.map(c => `<button data-clip="${c.c}">${esc(c.ko)}</button>`).join('')}</div>` : ''}
   ${i.steps.length ? `<p class="mute">뒤에서부터 늘려 말하기</p><div class="btns">${i.steps.map(s => `<button data-clip="${s.c}">${esc(i.hint.slice(-s.n).join(' '))}</button>`).join('')}</div>` : ''}
-  <p class="mute">이럴 때 말해요</p><div class="btns"><button data-clip="${i.q.m}">상대: ${esc(i.q.ko)}${S.set.letters ? `<br><span lang="zh-CN">${esc(i.q.zh)}</span>` : ''}</button></div></div>`;
+  <p class="mute">이럴 때 말해요</p><div class="btns"><button data-clip="${i.q.m}">상대: ${esc(i.q.ko)}<br><span class="mute">${esc((S.set.letters ? i.q.py : i.q.hint).join(' '))}</span>${S.set.letters ? `<br><span lang="zh-CN">${esc(i.q.zh)}</span>` : ''}</button></div></div>`;
 
 /* ---------- 그림 퀴즈 ---------- */
 const ROUND = 10;
@@ -595,7 +613,7 @@ document.addEventListener('click', e => {
     picHear: () => playClip(pq.answer[pq.voice]), picSlow: () => playClip(pq.answer.s),
     picNext: () => { nextPic(); render(); scrollTo(0, 0); if (!pq.over) playClip(pq.answer[pq.voice]); },
     picMean: () => { $('#picKo').textContent = pq.answer.ko; },
-    reveal: () => { b.parentElement.innerHTML = talk(plan.segs[cur]); },
+    reveal: () => { $('#otherKo')?.removeAttribute('hidden'); b.parentElement.innerHTML = talk(plan.segs[cur]); },
     stop: () => { player.pause(); unhold(); plan = null; forget(); render(); },
     hear: () => playClip(data.tones[q.k][q.t - 1]), nextq: () => { newQ(); render(); playClip(data.tones[q.k][q.t - 1]); } })[b.id]?.();
 });

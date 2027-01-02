@@ -109,3 +109,6 @@ summary>.mute{margin-left:auto}.steps details{margin-bottom:14px}#view>details+p
 .chips{display:flex;flex-wrap:wrap;gap:8px}.chip{display:flex;max-width:100%;border:1px solid var(--line);background:var(--card);border-radius:12px}
 .chip button{border:0;background:none}.chip button:first-child{padding-right:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chip button:last-child{min-width:44px;flex:none;padding:8px;color:var(--mute)}
+.other{border:2px solid #ffffff2b;border-radius:12px;padding:8px 12px;margin:0 0 12px;line-height:1.4}.other>*{display:block}
+.other .who{font-size:16px;color:#a9c2bb}.other b{font-size:19px}.other.on{border-color:var(--mari)}.other.yet b,.other.yet [lang]{visibility:hidden}
+@media(max-height:720px){.other{padding:5px 10px;margin-bottom:6px}.other .who{font-size:15px}.other b{font-size:17px}}
